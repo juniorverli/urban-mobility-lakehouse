@@ -23,3 +23,15 @@ def load_json():
 @pytest.fixture
 def cities_dir() -> Path:
     return ROOT / "cities"
+
+
+@pytest.fixture(autouse=True)
+def _reset_dlt_catalog_config():
+    """`apply_catalog_config` writes into dlt's process-wide config; undo it after every test so a
+    later test cannot silently inherit a Polaris catalog."""
+    yield
+    import dlt
+
+    dlt.secrets["iceberg_catalog.iceberg_catalog_config"] = None
+    dlt.config["iceberg_catalog.iceberg_catalog_name"] = "default"
+    dlt.config["iceberg_catalog.iceberg_catalog_type"] = "sql"
