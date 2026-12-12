@@ -114,3 +114,50 @@ def test_weather_is_extracted_once_and_resumes(run):
     go, _ = run
     first, _ = go({"weather"})
     assert first["weather_hourly"] > 0
+
+
+def test_full_load_into_a_local_iceberg_catalog_is_idempotent(
+    tmp_path, fixtures, cities_dir, monkeypatch
+):
+    """Runs extract, normalize and load for real with dlt's fallback SQLite Iceberg catalog on local
+    disk (no Polaris). It proves the column hints produce valid Iceberg tables and that a second run
+    neither duplicates snapshots nor weather rows. Polaris itself is only exercised in the stack."""
+    from dlt.common.libs.pyiceberg import get_iceberg_tables
+
+    monkeypatch.setattr("urban_mobility.http.time.sleep", lambda _s: None)
+    feeds = Feeds(fixtures)
+    dublin = load_cities(cities_dir, only=["dublin"])[0]
+    dublin.bike_share = [f for f in dublin.bike_share if f.type == "gbfs"]
+    dublin.weather = [w for w in dublin.weather if w.type == "met_eireann"]
+    pipeline = dlt.pipeline(
+        pipeline_name="test_full_load",
+        pipelines_dir=str(tmp_path / "pipelines"),
+        destination=dlt.destinations.filesystem(bucket_url=str(tmp_path / "bucket")),
+        dataset_name="bronze",
+    )
+
+    def run_once() -> None:
+        report = RunReport()
+        source = build_source(
+            [dublin],
+            {"station", "status", "weather"},
+            report,
+            client_factory=lambda: httpx.Client(transport=httpx.MockTransport(feeds.handler)),
+            now=lambda: NOW,
+        )
+        pipeline.run(source)
+        assert report.errors == []
+
+    def row_counts() -> dict[str, int]:
+        tables = get_iceberg_tables(pipeline)
+        return {name: table.scan().to_arrow().num_rows for name, table in tables.items()}
+
+    run_once()
+    first = row_counts()
+    run_once()
+    second = row_counts()
+    assert first["station_status"] == second["station_status"] == 3
+    assert first["station"] == second["station"] == 3
+    assert first["weather_hourly"] == second["weather_hourly"] > 0
+    schema = get_iceberg_tables(pipeline)["station_status"].schema()
+    assert {f.name for f in schema.fields} >= {"city", "reported_at", "bikes_available"}

@@ -10,12 +10,13 @@ beyond the offline items.
 | Check | Result |
 |---|---|
 | `uv sync --all-groups`, `uv lock` | Resolves; dlt 1.33.0, pyiceberg 0.12.0, dbt-core 1.12.8, dbt-trino 1.12.0 together in one lock |
-| `uv run pytest` | About 100 unit tests pass (parsers on real fixtures, config validation, incremental logic, offline dlt extract with a fake HTTP transport, Polaris bootstrap against a mock, compose static checks, dbt SQL syntax) |
+| `uv run pytest` | About 100 tests pass (parsers on real fixtures, config validation, incremental logic, offline dlt extract with a fake HTTP transport, Polaris bootstrap against a mock, compose static checks, dbt SQL syntax) |
+| A real dlt load into a local Iceberg catalog (dlt's SQLite fallback, local disk, fake HTTP), twice | Tables created from the column hints; the second run adds no snapshot or weather rows. Polaris and S3 are the parts this does not cover |
 | `uv run ruff check`, `ruff format --check` | Clean |
 | `dbt deps` and `dbt parse` | Succeed without any warehouse connection |
 | `sqlglot` parse of every dbt model rendered to Trino SQL | Passes (syntax only, not semantics or types) |
 | Light HTTP probes of every data API | See `docs/data-sources.md`. Docker Hub tag metadata (not images) was read to confirm arm64 manifests |
-| GitHub Actions | Lint, tests, `dbt parse`, compose config, and builds of the ingest, dbt and Superset images run in CI (see the PR for the current state). CI builds images but never starts the stack |
+| GitHub Actions | Green on commit 31796aa: lint, format check, `dbt parse`, tests, `docker compose config` with all profiles, and builds of the ingest, dbt and Superset images (so the Dockerfiles, the `dbt deps` at build time and the Superset `uv pip install` of trino, psycopg2 and fastmcp work), plus `lakehouse validate-config` inside the ingest image. CI never starts the stack |
 
 ## What has NOT been run
 

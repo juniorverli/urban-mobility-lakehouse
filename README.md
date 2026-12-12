@@ -267,8 +267,9 @@ What the unit tests cover:
 - city configuration validation (timezones, URLs, duplicate sources, filename match, wave filter);
 - normalisation: the three cities produce the same status shape, and column hints match the models;
 - incremental logic: station cursors, completed months, weather windows, overlap;
-- an offline dlt run (extract only, fake HTTP) proving a second run loads nothing new and that a
-  failing feed is reported without stopping the others;
+- offline dlt runs with fake HTTP: an extract proving a second run loads nothing new and a failing
+  feed is reported without stopping the others, and a full load into a local Iceberg catalog
+  (dlt's SQLite fallback, no Polaris) proving the tables are valid and reruns add no rows;
 - Polaris bootstrap payloads and idempotency against a mock server, and dlt's catalog config
   resolution;
 - the dbt project: every model renders and parses as Trino SQL (sqlglot), seeds match the city
