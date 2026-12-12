@@ -18,8 +18,10 @@ lakehouse = "urban_mobility.cli:main"
 
 [dependency-groups]
 dev = [
+    "jinja2>=3.1.6",
     "pytest>=8,<10",
     "ruff>=0.8",
+    "sqlglot>=30.40.0",
 ]
 # dbt is kept in its own group so the ingest image does not carry it and vice versa.
 dbt = [

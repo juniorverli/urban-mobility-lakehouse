@@ -1,0 +1,4 @@
+city,city_name,country,timezone,wave
+dublin,Dublin,IE,Europe/Dublin,1
+toronto,Toronto,CA,America/Toronto,1
+montreal,Montreal,CA,America/Montreal,2

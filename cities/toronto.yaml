@@ -18,3 +18,12 @@ weather:
     start_date: 2026-11-01
     priority: 1
     license: Environment and Climate Change Canada, Open Government Licence - Canada
+  # ECCC hourly precipitation amounts are null at this airport station for recent months, so
+  # precipitation is filled from the Open-Meteo reanalysis (see the weather intermediate model).
+  - type: open_meteo
+    source: open_meteo_archive
+    latitude: 43.677
+    longitude: -79.6306
+    start_date: 2026-11-01
+    priority: 2
+    license: CC BY 4.0 (Open-Meteo)

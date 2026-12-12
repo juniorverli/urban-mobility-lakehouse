@@ -1,0 +1,40 @@
+version: 2
+
+seeds:
+  - name: city
+    description: >
+      City reference data. Mirrors cities/*.yaml (a unit test keeps the two in step).
+    config:
+      column_types:
+        city: varchar
+        city_name: varchar
+        country: varchar
+        timezone: varchar
+        wave: integer
+    columns:
+      - name: city
+        data_tests: [not_null, unique]
+      - name: timezone
+        data_tests: [not_null]
+
+  - name: weather_source_priority
+    description: >
+      Which weather source wins per city when several report the same hour (1 is best). Mirrors the
+      `priority` fields in cities/*.yaml.
+    config:
+      column_types:
+        city: varchar
+        source: varchar
+        priority: integer
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('city')
+                field: city

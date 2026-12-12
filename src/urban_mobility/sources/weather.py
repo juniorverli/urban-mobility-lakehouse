@@ -34,6 +34,13 @@ def _num(value: Any) -> float | None:
 # --- Met Eireann observations (prodapi.metweb.ie) -------------------------------------------
 
 
+def _text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text in {"", "-", "NA", "N/A", "ND"} else text
+
+
 def _wind_to_kmh(value: float | None, unit: str) -> float | None:
     if value is None:
         return None
@@ -74,6 +81,7 @@ def parse_met_eireann(
             snowfall_cm=None,
             humidity_pct=_num(row.get("humidity")),
             pressure_hpa=_num(row.get("pressure")),
+            condition=_text(row.get("weatherDescription")),
         )
     return [by_hour[k] for k in sorted(by_hour)]
 
@@ -110,6 +118,7 @@ def parse_eccc(payload: dict[str, Any], city: str, source: str) -> list[WeatherH
             snowfall_cm=None,
             humidity_pct=_num(props.get("RELATIVE_HUMIDITY")),
             pressure_hpa=None if pressure_kpa is None else pressure_kpa * 10,
+            condition=_text(props.get("WEATHER_ENG_DESC")),
         )
     return [by_hour[k] for k in sorted(by_hour)]
 

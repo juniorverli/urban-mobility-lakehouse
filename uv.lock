@@ -2010,8 +2010,10 @@ dbt = [
     { name = "dbt-trino" },
 ]
 dev = [
+    { name = "jinja2" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
@@ -2029,8 +2031,10 @@ dbt = [
     { name = "dbt-trino", specifier = ">=1.10,<2" },
 ]
 dev = [
+    { name = "jinja2", specifier = ">=3.1.6" },
     { name = "pytest", specifier = ">=8,<10" },
     { name = "ruff", specifier = ">=0.8" },
+    { name = "sqlglot", specifier = ">=30.40.0" },
 ]
 
 [[package]]

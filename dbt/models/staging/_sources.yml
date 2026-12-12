@@ -1,0 +1,43 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      Iceberg tables written by the dlt pipeline into the Polaris catalog. One row model for every
+      city; `source` records the feed each row came from.
+    database: lakehouse
+    schema: bronze
+    tables:
+      - name: station
+        description: Station metadata, one row per city, source and station (upserted).
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: station_id
+            data_tests: [not_null]
+      - name: station_status
+        description: >
+          Availability snapshots. Live GBFS rows are appended only when a station's own
+          last_reported time advances; history rows come from monthly files at a 5 minute cadence.
+        loaded_at_field: reported_at
+        config:
+          freshness:
+            warn_after: {count: 1, period: day}
+            error_after: {count: 3, period: day}
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: reported_at
+            data_tests: [not_null]
+      - name: weather_hourly
+        description: Hourly weather observations (or reanalysis) per city and source (upserted).
+        loaded_at_field: observed_at
+        config:
+          freshness:
+            warn_after: {count: 2, period: day}
+            error_after: {count: 8, period: day}
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: observed_at
+            data_tests: [not_null]

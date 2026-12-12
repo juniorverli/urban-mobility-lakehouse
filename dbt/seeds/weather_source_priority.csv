@@ -1,0 +1,7 @@
+city,source,priority
+dublin,met_eireann_obs,1
+dublin,open_meteo_archive,2
+toronto,eccc_climate_hourly,1
+toronto,open_meteo_archive,2
+montreal,eccc_climate_hourly,1
+montreal,open_meteo_archive,2

@@ -18,6 +18,7 @@ def test_met_eireann_padded_strings_and_placeholders(load_json):
     assert last.pressure_hpa == 1021.0
     assert last.wind_direction_deg == 90.0
     assert last.snowfall_cm is None
+    assert last.condition == "Cloudy"
 
 
 def test_met_eireann_missing_markers_become_none():
@@ -64,6 +65,7 @@ def test_eccc_units_and_nulls(load_json):
     assert first.pressure_hpa == pytest.approx(993.3)  # kPa in the source
     assert first.precipitation_mm is None  # null in the source, not zero
     assert first.snowfall_cm is None
+    assert first.condition is None  # "NA" in the source
 
 
 def test_open_meteo_columns_to_rows():

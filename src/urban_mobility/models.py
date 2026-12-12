@@ -65,6 +65,7 @@ class WeatherHourly(BaseModel):
     snowfall_cm: float | None = None
     humidity_pct: float | None = None
     pressure_hpa: float | None = None
+    condition: str | None = None  # free-text sky/precipitation description where the source has one
 
     _utc = field_validator("observed_at")(_require_utc)
 
@@ -126,6 +127,7 @@ WEATHER_HOURLY_COLUMNS = _hints(
         "snowfall_cm": {"data_type": "double"},
         "humidity_pct": {"data_type": "double"},
         "pressure_hpa": {"data_type": "double"},
+        "condition": {"data_type": "text"},
     },
 )
 
