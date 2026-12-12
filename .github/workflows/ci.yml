@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: lint, unit tests, dbt parse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.14"
+          enable-cache: true
+      - name: Install dependencies (locked)
+        run: uv sync --all-groups --frozen
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+      - name: dbt packages
+        run: uv run dbt deps --project-dir dbt --profiles-dir dbt
+      - name: dbt parse (no warehouse connection)
+        run: uv run dbt parse --project-dir dbt --profiles-dir dbt
+      - name: Unit tests
+        run: uv run pytest
+
+  images:
+    name: compose config and image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate compose file
+        run: docker compose --profile bi --profile jobs --profile schedule config --quiet
+      - name: Build ingest image
+        run: docker build --target ingest -t urban-mobility-lakehouse/ingest:ci .
+      - name: Build dbt image
+        run: docker build --target dbt -t urban-mobility-lakehouse/dbt:ci .
+      - name: Ingest image starts
+        run: docker run --rm urban-mobility-lakehouse/ingest:ci validate-config
+      - name: Build Superset image
+        run: docker build -t urban-mobility-lakehouse/superset:ci docker/superset

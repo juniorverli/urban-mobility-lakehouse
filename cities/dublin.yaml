@@ -1,0 +1,38 @@
+# Dublin: dublinbikes (JCDecaux, GBFS 2.3) plus the Smart Dublin monthly history, and weather from
+# Met Eireann observations with Open-Meteo reanalysis as the backfill source.
+city: dublin
+name: Dublin
+country: IE
+timezone: Europe/Dublin
+wave: 1
+bike_share:
+  - type: gbfs
+    source: dublinbikes_gbfs
+    discovery_url: https://api.cyclocity.fr/contracts/dublin/gbfs/gbfs.json
+    language: en
+    license: JCDecaux Open Licence
+    license_url: https://developer.jcdecaux.com/files/Open-Licence-fr.pdf
+  - type: smartdublin_csv
+    source: smartdublin_history
+    ckan_package_url: https://data.smartdublin.ie/api/3/action/package_show?id=dublinbikes-api
+    # Whether the CSV timestamps are UTC or local time is unverified; see STATUS.md.
+    timestamp_tz: UTC
+    start_month: "2026-01"
+    max_months_per_run: 1
+    license: CC BY (Smart Dublin dataset dublinbikes-api)
+weather:
+  - type: met_eireann
+    source: met_eireann_obs
+    station_slug: dublin
+    station_name: Dublin Airport
+    timestamp_tz: UTC
+    wind_speed_unit: kmh
+    priority: 1
+    license: Met Eireann open data, CC BY 4.0 (live data may fall under the custom licence)
+  - type: open_meteo
+    source: open_meteo_archive
+    latitude: 53.4264
+    longitude: -6.2499
+    start_date: 2026-01-01
+    priority: 2
+    license: CC BY 4.0 (Open-Meteo)

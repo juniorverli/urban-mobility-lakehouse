@@ -1,0 +1,37 @@
+name: urban_mobility
+version: "0.1.0"
+config-version: 2
+profile: urban_mobility
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Fixed-cadence history (5 minutes): ignore deltas across gaps longer than this.
+  max_snapshot_gap_minutes: 15
+  # A single change of this many bikes or more between two snapshots is treated as operator
+  # rebalancing (a van moving bikes), not as riders, and is excluded from usage.
+  rebalancing_threshold: 10
+  # A city-day counts as covered when it has at least this many station snapshots.
+  min_snapshots_per_covered_day: 200
+
+models:
+  urban_mobility:
+    +on_table_exists: drop
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  urban_mobility:
+    +schema: marts
+    +on_table_exists: drop

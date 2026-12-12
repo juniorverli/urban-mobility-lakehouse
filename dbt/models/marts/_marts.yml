@@ -1,0 +1,145 @@
+version: 2
+
+models:
+  - name: dim_city
+    description: One row per configured city, with its timezone.
+    columns:
+      - name: city
+        data_tests: [not_null, unique]
+      - name: timezone
+        data_tests: [not_null]
+
+  - name: dim_station
+    description: >
+      One row per station seen in the status data, with the latest known metadata. Stations seen
+      only in historical files may lack name, location and capacity.
+    columns:
+      - name: station_key
+        description: city || '-' || station_id
+        data_tests: [not_null, unique]
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: lat
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -90
+                max_value: 90
+                inclusive: true
+
+  - name: fct_station_activity_hourly
+    description: >
+      Usage proxy per station and UTC hour. bikes_taken counts availability drops between
+      consecutive snapshots, bikes_returned counts rises. It is not a trip count: see the
+      limitations in the README.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [station_key, hour_utc]
+    columns:
+      - name: station_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_station')
+                field: station_key
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: bikes_taken
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+      - name: bikes_returned
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+
+  - name: fct_weather_hourly
+    description: Weather per city and UTC hour, merged across sources by priority, with local time.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, hour_utc]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: local_hour
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 23
+                inclusive: true
+      - name: precipitation_category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, none, light, moderate, heavy]
+      - name: temperature_band
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, freezing, cold, mild, warm, hot]
+      - name: wind_band
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, calm, breezy, windy]
+
+  - name: mart_usage_vs_weather
+    description: >
+      Hourly bike-share usage next to weather, per city. Built for the question "how does weather
+      change usage, and does it differ between cities". Filter out precipitation_category
+      'unknown' before comparing rain with no rain.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, hour_utc]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: precipitation_category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, none, light, moderate, heavy]
+      - name: bikes_taken_per_station
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+      - name: usage_index
+        description: Usage relative to the same city's dry-hour average at the same local hour.

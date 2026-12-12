@@ -1,0 +1,38 @@
+{
+  "mcpServers": {
+    "trino-readonly": {
+      "command": "mcp-trino",
+      "env": {
+        "TRINO_HOST": "localhost",
+        "TRINO_PORT": "8080",
+        "TRINO_SCHEME": "http",
+        "TRINO_USER": "bi_reader",
+        "TRINO_CATALOG": "lakehouse",
+        "TRINO_SCHEMA": "marts",
+        "TRINO_ALLOWED_SCHEMAS": "lakehouse.marts"
+      }
+    },
+    "dbt": {
+      "command": "uvx",
+      "args": ["dbt-mcp==2.10.4"],
+      "env": {
+        "DBT_PROJECT_DIR": "${PWD}/dbt",
+        "DBT_PROFILES_DIR": "${PWD}/dbt",
+        "DBT_PATH": "${PWD}/.venv/bin/dbt",
+        "TRINO_HOST": "localhost",
+        "TRINO_USER": "bi_reader",
+        "DBT_MCP_ENABLE_TOOLS": "list,parse,compile,get_lineage_dev,get_node_details_dev",
+        "DISABLE_TOOLS": "build,run,test,show,clone",
+        "DISABLE_DBT_CODEGEN": "true",
+        "DISABLE_SEMANTIC_LAYER": "true",
+        "DISABLE_DISCOVERY": "true",
+        "DISABLE_ADMIN_API": "true",
+        "DISABLE_SQL": "true"
+      }
+    },
+    "superset": {
+      "type": "http",
+      "url": "http://127.0.0.1:5008/mcp"
+    }
+  }
+}
