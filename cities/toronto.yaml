@@ -1,0 +1,20 @@
+# Toronto: Bike Share Toronto (GBFS) and Environment and Climate Change Canada hourly climate data.
+city: toronto
+name: Toronto
+country: CA
+timezone: America/Toronto
+wave: 1
+bike_share:
+  - type: gbfs
+    source: bikeshare_toronto_gbfs
+    discovery_url: https://tor.publicbikesystem.net/ube/gbfs/v1/
+    language: en
+    license: Bike Share Toronto open data (City of Toronto, Open Government Licence - Toronto)
+weather:
+  - type: eccc
+    source: eccc_climate_hourly
+    climate_identifier: "6158731"
+    station_name: TORONTO INTL A
+    start_date: 2026-11-01
+    priority: 1
+    license: Environment and Climate Change Canada, Open Government Licence - Canada

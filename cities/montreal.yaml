@@ -1,0 +1,21 @@
+# Montreal: BIXI (GBFS 2.2) and Environment and Climate Change Canada hourly climate data.
+# Second wave: configured and parsed, but not part of the default ingest until BIXI's terms are checked.
+city: montreal
+name: Montreal
+country: CA
+timezone: America/Montreal
+wave: 2
+bike_share:
+  - type: gbfs
+    source: bixi_gbfs
+    discovery_url: https://gbfs.velobixi.com/gbfs/2-2/gbfs.json
+    language: en
+    license: BIXI terms and conditions (no licence in the feed; unverified)
+weather:
+  - type: eccc
+    source: eccc_climate_hourly
+    climate_identifier: "7025251"
+    station_name: MONTREAL INTL A
+    start_date: 2026-11-01
+    priority: 1
+    license: Environment and Climate Change Canada, Open Government Licence - Canada
