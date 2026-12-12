@@ -1,0 +1,19 @@
+{
+  "catalogs": [
+    {"user": "admin|dbt", "catalog": "lakehouse", "allow": "all"},
+    {"user": "bi_reader", "catalog": "lakehouse", "allow": "read-only"},
+    {"catalog": "system", "allow": "read-only"}
+  ],
+  "schemas": [
+    {"user": "admin|dbt", "owner": true},
+    {"user": "bi_reader", "schema": "marts", "owner": false}
+  ],
+  "tables": [
+    {"user": "admin|dbt", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP", "GRANT_SELECT"]},
+    {"user": "bi_reader", "schema": "marts", "privileges": ["SELECT"]}
+  ],
+  "queries": [
+    {"user": "admin", "allow": ["execute", "kill", "view"]},
+    {"allow": ["execute"]}
+  ]
+}

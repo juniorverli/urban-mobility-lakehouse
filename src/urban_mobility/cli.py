@@ -17,6 +17,16 @@ from urban_mobility.cities import load_cities
 from urban_mobility.settings import Settings
 
 PARTS_DEFAULT = ("station", "status", "history", "weather")
+# In loop mode only the snapshot feed runs every iteration; the rest runs every `slow_every`th.
+FAST_PARTS = frozenset({"status"})
+
+
+def parts_for_iteration(parts: list[str], iteration: int, slow_every: int) -> set[str]:
+    """Iteration 0 runs everything requested, so a fresh start loads everything at once."""
+    wanted = set(parts)
+    if slow_every <= 1 or iteration % slow_every == 0:
+        return wanted
+    return wanted & FAST_PARTS
 
 
 def _csv(value: str) -> list[str]:
@@ -40,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=_csv,
         default=list(PARTS_DEFAULT),
         help=f"subset of {','.join(PARTS_DEFAULT)}",
+    )
+    ingest.add_argument(
+        "--slow-every",
+        type=int,
+        default=12,
+        help="in loop mode, run station/weather/history only every Nth iteration (default 12)",
     )
     ingest.add_argument(
         "--loop-seconds",
@@ -72,7 +88,11 @@ def cmd_bootstrap(settings: Settings) -> int:
 
 
 def cmd_ingest(
-    settings: Settings, cities_arg: list[str] | None, parts: list[str], loop: int
+    settings: Settings,
+    cities_arg: list[str] | None,
+    parts: list[str],
+    loop: int,
+    slow_every: int = 12,
 ) -> int:
     from urban_mobility.pipeline import PARTS, run_ingest
 
@@ -81,14 +101,17 @@ def cmd_ingest(
         print(f"unknown parts: {unknown}; choose from {list(PARTS)}", file=sys.stderr)
         return 2
     cities = load_cities(settings.cities_dir, only=cities_arg)
-    status = 0
+    iteration = 0
     while True:
-        report = run_ingest(settings, cities, set(parts))
-        for error in report.errors:
-            print(f"ERROR {error}", file=sys.stderr)
-        status = 1 if report.errors else 0
+        this_run = parts_for_iteration(parts, iteration, slow_every if loop > 0 else 1)
+        errors: list[str] = []
+        if this_run:
+            errors = run_ingest(settings, cities, this_run).errors
+            for error in errors:
+                print(f"ERROR {error}", file=sys.stderr)
         if loop <= 0:
-            return status
+            return 1 if errors else 0
+        iteration += 1
         time.sleep(loop)
 
 
@@ -115,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "bootstrap":
         return cmd_bootstrap(settings)
     if args.command == "ingest":
-        return cmd_ingest(settings, args.cities, args.parts, args.loop_seconds)
+        return cmd_ingest(settings, args.cities, args.parts, args.loop_seconds, args.slow_every)
     if args.command == "transform":
         return cmd_transform(args.select, args.project_dir)
     return 2
