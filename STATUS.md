@@ -1,74 +1,154 @@
 # Status
 
-Parked on 2026-12-11. **No application code has been written yet.** This branch holds only the
-results of light research probes and a few tiny test fixtures. Nothing has been run end to end,
-no container was started, and nothing in this file is a claim that a stack works.
+Updated 2026-12-12. **Code complete. Never run end to end.** No container was started at any point
+while this was written: not RustFS, Polaris, Trino, Superset, nor any compose command. Everything
+below says exactly what was and was not exercised, so nothing here should be read as "it works"
+beyond the offline items.
 
-## Done
+## What was actually run (offline only)
 
-- Light HTTP probes of the public data endpoints (results below).
-- Tiny fixtures captured from those endpoints in `tests/fixtures/` (3 stations or a few rows each).
+| Check | Result |
+|---|---|
+| `uv sync --all-groups`, `uv lock` | Resolves; dlt 1.33.0, pyiceberg 0.12.0, dbt-core 1.12.8, dbt-trino 1.12.0 together in one lock |
+| `uv run pytest` | About 100 unit tests pass (parsers on real fixtures, config validation, incremental logic, offline dlt extract with a fake HTTP transport, Polaris bootstrap against a mock, compose static checks, dbt SQL syntax) |
+| `uv run ruff check`, `ruff format --check` | Clean |
+| `dbt deps` and `dbt parse` | Succeed without any warehouse connection |
+| `sqlglot` parse of every dbt model rendered to Trino SQL | Passes (syntax only, not semantics or types) |
+| Light HTTP probes of every data API | See `docs/data-sources.md`. Docker Hub tag metadata (not images) was read to confirm arm64 manifests |
+| GitHub Actions | Lint, tests, `dbt parse`, compose config, and builds of the ingest, dbt and Superset images run in CI (see the PR for the current state). CI builds images but never starts the stack |
 
-## Not done (everything else in the brief)
+## What has NOT been run
 
-Project scaffolding (`pyproject.toml`, `uv.lock`, `Dockerfile`), the dlt pipeline and city configs,
-the pyiceberg loader, `compose.yaml` (RustFS, Polaris, Trino, Superset), Polaris/Trino/Superset
-bootstrap, dbt models and tests, MCP docs, Makefile/CLI, CI, README rewrite, pytest suite.
-The old skeleton (MinIO compose file, default dbt example) was removed in this branch; the README is a placeholder.
+Everything that needs a running service:
 
-## Probe findings (2026-12-11, all HTTP 200 unless noted)
+- `compose up` of any service; the RustFS, Polaris, Trino, Superset and Postgres containers.
+- The Polaris catalog creation, the grant, and credential vending against RustFS.
+- dlt actually writing Iceberg tables through the Polaris REST catalog (only the config resolution
+  and the extract step were tested offline).
+- Trino reading and writing Iceberg through Polaris; the file-based access control rules.
+- Any dbt model, test or `dbt source freshness` against Trino (only parse and SQL syntax).
+- The Superset image build locally, `superset-init`, the bootstrap script, the MCP server.
+- The Dublin history download (80 MB per month), memory use of a month load, the scheduler loop.
+- The MCP clients (`mcp-trino`, `dbt-mcp`, Superset MCP) against the stack.
+- Memory limits: sized from experience, not measured.
 
-| City | Source | Endpoint | Licence / terms found |
-|---|---|---|---|
-| Dublin | Dublinbikes GBFS 2.3 (JCDecaux) | `https://api.cyclocity.fr/contracts/dublin/gbfs/gbfs.json` -> `v2/station_status.json`, `v2/station_information.json` | `system_information.license_url` = JCDecaux Open Licence (`developer.jcdecaux.com/files/Open-Licence-fr.pdf`). The Smart Dublin dataset page says CC-BY. |
-| Dublin | Smart Dublin CKAN, historical 5-minute station status, one CSV per month (Jul 2018 to Jun 2026) | `https://data.smartdublin.ie/api/3/action/package_show?id=dublinbikes-api` lists the resources | `license_id: cc-by` (dataset `dublinbikes-api`). One month is about 78 MB, so stream it, do not download whole files in tests. |
-| Dublin | Met Eireann observations JSON (last ~24 h only) | `https://prodapi.metweb.ie/observations/dublin/today` (hourly rows: temperature, windSpeed, rainfall, humidity, pressure; `date` dd-mm-yyyy, `reportTime` HH:MM; values are strings, some padded with spaces, `-` for missing) | Met Eireann custom open data licence (CC-BY 4.0 compatible per data.gov.ie record `me-custom`). Confirm the exact terms before citing. |
-| Dublin | Met Eireann climate hourly station files | `https://cli.fusio.net/cli/climate_data/webdata/hly532.zip` | **Connection timed out** in one probe. Unverified. Re-probe; if it stays down, use the `today` JSON and accumulate by polling. |
-| Toronto | Bike Share Toronto GBFS | `https://tor.publicbikesystem.net/ube/gbfs/v1/` (discovery) -> `https://toronto.publicbikesystem.net/customer/ube/gbfs/v1/en/station_status` and `.../station_information` | `system_information` carries no licence field. The City of Toronto open data licence applies to the ridership files; confirm for the live feed. Timezone `America/Toronto`. |
-| Toronto | Weather: ECCC `climate-hourly` OGC API | `https://api.weather.gc.ca/collections/climate-hourly/items?f=json&CLIMATE_IDENTIFIER=6158731` (Toronto Intl A) | ECCC open data terms (Open Government Licence - Canada). Fields: `UTC_DATE`, `TEMP`, `PRECIP_AMOUNT`, `WIND_SPEED`, `WIND_DIRECTION`, `RELATIVE_HUMIDITY`, `*_FLAG`. No snow field in the hourly items probed; precipitation is often null. Use `datetime=` and `sortby=UTC_DATE` for incremental pulls (not yet tested). `climate-stations` collection exists for station lookup. |
-| Montreal | BIXI GBFS 2.2 | `https://gbfs.velobixi.com/gbfs/2-2/gbfs.json` (the host `gbfs.bixi.com` does not resolve) | `license_url` is empty in `system_information`. Terms must be checked on the BIXI open data page. Timezone `America/Montreal`. |
-| Montreal | Weather | ECCC `climate-hourly` (Montreal station, id not yet chosen) | As Toronto. |
+## Decisions settled in this pass
 
-Observations that affect the design:
+**dlt to Iceberg: direct into Polaris.** The dlt documentation (`dlt-ecosystem/destinations/iceberg`
+and `filesystem`, dlt 1.33.0) describes `table_format="iceberg"` on the filesystem destination using
+PyIceberg `load_catalog`, with REST catalogs supported through the `iceberg_catalog` config section,
+upsert and insert-only merge, partitioning and namespace creation. I read the installed dlt source to
+confirm the mechanics: it creates the namespace named by the dataset, builds the table location as
+`<bucket_url>/<dataset>/<table>`, and calls PyIceberg `create_table`. So no landing bucket or
+separate loader is built. The catalog section is injected programmatically
+(`dlt_config.apply_catalog_config`); a test confirms dlt's `get_catalog()` hands our dictionary to
+PyIceberg. The bucket URL is set to the catalog's base location so table locations sit inside
+the namespace directory Polaris assigns.
 
-- All three bike feeds are GBFS snapshots with a `last_reported` epoch per station, not trips. Usage must be
-  derived from changes in `num_bikes_available`. Live feeds only give "now", so history comes from polling
-  (compose scheduled profile) or, for Dublin, from the monthly CSV backfill.
-- The Dublin CSV `last_reported` is a naive local-looking string (`2026-06-01 00:05:00`). Whether it is UTC or
-  Europe/Dublin is **unverified**; make it a per-city config value and check against the live GBFS epoch.
-- Dublin CSV rows are not sorted by time or station within a file.
-- Toronto station_status has no top-level `version`; integers `is_renting` are 0/1 rather than booleans
-  (Dublin uses booleans). BIXI has `num_ebikes_available`. The parser must normalise these.
-- The Dublin GBFS station_information has `capacity`; Toronto and BIXI station_information was not probed yet.
+**Met Eireann history.** `https://cli.fusio.net/cli/climate_data/webdata/hly532.zip` timed out
+again on 2026-12-12 (one request, 150 s limit, connect failed after about 134 s). It is not
+practical, and no parser was written for a file whose layout was never seen. The alternatives found:
+the observations API answers `today` and `yesterday` (about 48 hours), so Dublin weather is
+accumulated by polling at least daily, and Open-Meteo's archive (reanalysis, CC BY 4.0) backfills
+history. Trade-off: the backfill is a model grid cell, not a station, and lags by a few days.
+`weather_source_priority` makes Met Eireann win wherever both exist. If the hly file becomes
+reachable, add a parser and give it priority 1.
 
-## Decisions taken so far (not yet implemented)
+**Open-Meteo also fills Canadian precipitation.** ECCC `PRECIP_AMOUNT` was null for all of
+November 2026 at Toronto Intl A and Montreal Intl A (checked on the full month: 720 and 718 hourly
+rows, zero values). The ECCC text field `WEATHER_ENG_DESC` is kept as `condition`.
 
-- Storage RustFS 1.0.7, catalog Apache Polaris, Iceberg, Trino, dlt, dbt-trino, Superset: as in the brief.
-- dlt to Iceberg: **not yet decided from docs.** My expectation, to be verified: open-source dlt has an
-  `iceberg` table format for the filesystem destination via pyiceberg, and a REST-catalog route
-  (`iceberg_rest`) that needs checking. If it is not production-ready, land Parquet in a RustFS landing bucket
-  and append with a small pyiceberg loader into Polaris. Check the dlt docs before writing code.
+## Assumptions to verify, and what to do if they are wrong
 
-## Resume checklist (in order)
+| Assumption | Where | If wrong |
+|---|---|---|
+| RustFS 1.0.7 uses the same env vars as 1.0.0-beta.8 in the Polaris guide (`RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY`, `RUSTFS_VOLUMES`, `RUSTFS_ADDRESS`, `RUSTFS_CONSOLE_*`) and its image has `curl` for the health check | `compose.yaml` rustfs | Check `docker inspect`/release notes for renamed variables; replace the health check with a TCP probe |
+| The RustFS container can write to a named volume as its non-root user under rootless Podman | `rustfs-data` volume | Add `user:`/`:U` volume option or chown |
+| Polaris 1.9.1 accepts the JDBC env vars in the JDBC guide and finds `polaris_schema` (created by `docker/postgres/init.sql`, as in the guide) | `polaris`, `polaris-bootstrap` | Compare with `site/content/guides/jdbc` at tag `apache-polaris-1.9.1`; or drop to the in-memory variant by deleting the persistence variables and the bootstrap service and setting `POLARIS_BOOTSTRAP_CREDENTIALS` as the RustFS guide does |
+| `apache/polaris-admin-tool:1.9.1` `bootstrap` is idempotent (documented) | `polaris-bootstrap` | If it exits non-zero on a second `up`, make polaris not depend on its success after the first run |
+| `POLARIS_READINESS_IGNORE_SEVERE_ISSUES` is the right env name for `polaris.readiness.ignore-severe-issues` | `polaris` | If the health probe stays red, inspect `http://polaris:8182/q/health` output |
+| The Polaris catalog payload (S3, `allowedLocations`, endpoint, `endpointInternal`, `pathStyleAccess`, no `roleArn`) is accepted for RustFS | `bootstrap.build_catalog_payload` | The official guide omits `allowedLocations`; remove it if rejected |
+| Credential vending works with RustFS; Trino falls back to its static keys if not | `trino/etc/catalog/lakehouse.properties` | Set `iceberg.rest-catalog.vended-credentials-enabled=false` |
+| dlt's table location `s3://warehouse/lakehouse/bronze/<table>` is accepted by Polaris as inside the namespace | `dlt_config.filesystem_destination` | Set `polaris.features."ALLOW_UNSTRUCTURED_TABLE_LOCATION"` to true on Polaris, or create the namespaces with explicit locations |
+| pyiceberg's fsspec FileIO works against RustFS with path-style addressing | `dlt_config.pyiceberg_rest_config` | Drop `py-io-impl` to use the PyArrow FileIO |
+| dlt's own state files (`_dlt_*`) sitting beside the Iceberg tables under `bronze/` are harmless to Polaris and Trino | design | Their location follows `bucket_url`, which also fixes table locations, so they cannot be moved; use the PyIceberg-loader fallback below |
+| Trino 484 accepts `fs.s3.enabled`, `iceberg.rest-catalog.http-headers`, file-based `rules.json` as written | `trino/etc` | Trino logs the offending property at start-up; the config follows the 484 docs |
+| Staging views work through the Polaris REST catalog | `dbt_project.yml` | Set `staging: +materialized: table` |
+| Trino SQL used in the models (`max_by ... filter`, `unnest(sequence())`, `date_add`, `at_timezone`, `with_timezone`) behaves as intended | `dbt/models` | Syntax parses; semantics are untested |
+| Superset 6.1.0: `superset mcp run`, `MCP_DEV_USERNAME`, `MCP_RBAC_ENABLED`, the `/mcp` path, the permission names in `MCP_PERMISSIONS` | `superset/` | Option names come from the 6.1.0 source (`superset/cli/mcp.py`, `mcp_service/mcp_config.py`) and the "Next" docs; the role bootstrap logs and skips unknown permissions, so inspect the role |
+| The base `apache/superset:6.1.0` image has `uv` and the venv at `/app/.venv` for the `uv pip install` in `docker/superset/Dockerfile` | Dockerfile | CI builds this image; read the error there |
+| Smart Dublin CSV `last_reported` is UTC | `cities/dublin.yaml` `timestamp_tz` | See step 7 below |
+| Met Eireann observation times are UTC and `windSpeed` is km/h | `cities/dublin.yaml` | Change `timestamp_tz` / `wind_speed_unit`; compare to the Open-Meteo wind for the same hours |
+| Met Eireann's licence for the observations API is CC BY 4.0 | README | The open data page says custom terms apply to some live data; confirm before publishing derived data |
+| Toronto GBFS and BIXI terms allow this use | README | Both feeds state no licence; check the operators' terms |
 
-1. `git checkout feat/lakehouse`; add `pyproject.toml` (uv, Python 3.12), `ruff`, `pytest`.
-2. Read the dlt docs on Iceberg and decide; record the reason in the README.
-3. Write the pure-Python parts first, with tests against `tests/fixtures/`: city config schema
-   (`cities/dublin.yaml`, `toronto.yaml`, `montreal.yaml`), GBFS parser, Dublin CSV parser, Met Eireann and ECCC parsers,
-   normalisation to `station`, `station_status`, `weather_hourly`, incremental state logic. Run `uv sync`, `ruff`, `pytest`.
-4. Add the dlt pipeline and loader; `Dockerfile`; Makefile or uv CLI (`ingest`, `transform`, `bootstrap`).
-5. Write `compose.yaml` following https://polaris.apache.org/guides/trino/ . Check image tags publish arm64 before pinning
-   (RustFS 1.0.7, a Polaris release, Trino, Superset with the MCP server, Postgres). Memory limits for 16 GB.
-6. dbt project (staging, intermediate, marts, tests, freshness); run `dbt parse` offline.
-7. Superset bootstrap and MCP configuration per the Superset MCP docs; `docs/mcp.md` and `.mcp.json.example`.
-8. GitHub Actions: ruff, pytest, dbt parse.
-9. README with Mermaid, versions table, licences, limits; MIT `LICENSE`.
-10. Later, on a machine with free memory: bring the stack up and verify each service, then tick off the
-    "not run" list that this file will carry.
+If the direct dlt-to-Polaris path misbehaves, the fallback is the originally planned one: configure
+dlt's filesystem destination with `table_format` unset (Parquet in a `landing` bucket), then add a
+small PyIceberg loader that appends the new files into `bronze.*` tables created in Polaris. The
+parsers, normalisation and incremental logic would not change.
 
-## Assumptions to verify later
+## Verification checklist, in order
 
-- RustFS 1.0.7 image exists for arm64 and the tag name; S3 path-style access works with Polaris and Trino.
-- Polaris release version, its Trino/RustFS guide still matches the current release.
-- Superset version that ships the MCP server and the config option names.
-- Whether `hly532.zip` (Dublin Airport) is reachable and its column layout.
+Run on a machine with about 10 GB free. Use `COMPOSE="docker compose"` or the default
+`podman compose`. Stop at the first failure and fix before continuing.
+
+1. **Preflight.** `podman compose version`; `free -g`; nothing else on ports 8080, 8181, 9000,
+   9001, 8088, 5008.
+2. **Core stack.** `make up`. Expect `rustfs` healthy, `polaris-bootstrap` exit 0, `polaris`
+   healthy, `lakehouse-init` printing `{'bucket': 'created', 'catalog': 'created'}`, `trino` healthy.
+   Run `make bootstrap` again: expect `exists` for both and a successful grant.
+3. **Catalog check.** Token, then `GET /api/management/v1/catalogs/lakehouse` with
+   `Polaris-Realm: POLARIS`; confirm `storageConfigInfo`.
+4. **Trino and storage smoke test.** `make trino-cli`, then
+   `SHOW CATALOGS;`, `CREATE SCHEMA lakehouse.smoke;`,
+   `CREATE TABLE lakehouse.smoke.t AS SELECT 1 AS x;`, `SELECT * FROM lakehouse.smoke.t;`,
+   `DROP TABLE lakehouse.smoke.t; DROP SCHEMA lakehouse.smoke;`. This proves Trino, Polaris
+   and RustFS agree on credentials and endpoints.
+5. **First ingest, without the big file.**
+   `podman compose --profile jobs run --rm ingest ingest --cities dublin --parts station,status,weather`.
+   Expect no `ERROR` lines. In Trino: `SELECT count(*) FROM lakehouse.bronze.station_status` (about
+   115 rows for Dublin), `.station`, `.weather_hourly` (about 48 rows from Met Eireann plus the
+   Open-Meteo backfill from 2026-01-01). In the RustFS console, confirm the table files are under
+   `warehouse/lakehouse/bronze/` and the `_dlt_*` folders exist.
+6. **Idempotent rerun.** Run step 5 again. Expect `station_status` count unchanged (cursors) and
+   `weather_hourly` unchanged in rowcount (upsert). Check the log line "0 new of N snapshots".
+7. **Dublin history and its timezone.** `make backfill` (one month, about 1 M rows; watch the ingest
+   container memory, limit 2 GB). Then check the daily shape:
+   ```sql
+   SELECT hour(reported_at AT TIME ZONE 'Europe/Dublin') AS local_hour,
+          sum(greatest(prev - bikes_available, 0)) AS taken
+   FROM (SELECT reported_at, bikes_available,
+                lag(bikes_available) OVER (PARTITION BY station_id ORDER BY reported_at) AS prev
+         FROM lakehouse.bronze.station_status WHERE source = 'smartdublin_history')
+   GROUP BY 1 ORDER BY 1;
+   ```
+   Commuter peaks should sit near 08:00 and 17:00 to 18:00 local on weekdays. If they sit an hour
+   earlier in summer, the CSV is local time: set `timestamp_tz: Europe/Dublin` and reload that month.
+8. **Toronto.** `make ingest CITIES=toronto`; check ECCC rows, that `precipitation_mm` comes only
+   from `open_meteo_archive` (`SELECT source, count(precipitation_mm) FROM bronze.weather_hourly GROUP BY 1`).
+9. **dbt.** `make transform`. Expect seeds, models and tests to run. Likely first-run problems:
+   views through REST, the `drop` materialisation, and test thresholds. Then
+   `podman compose --profile jobs run --rm dbt source freshness` (warn or error is expected if only
+   history was loaded, since live data is old by then) and `make docs`.
+10. **Access control.** `trino --user bi_reader`: `SELECT * FROM lakehouse.marts.dim_city` works;
+    `SELECT * FROM lakehouse.bronze.station_status` is denied; `CREATE TABLE lakehouse.marts.x (a int)`
+    and `DROP TABLE lakehouse.marts.dim_city` are denied.
+11. **Superset.** `make up-bi`, then `make superset-bootstrap` after dbt. Log in at 8088 (admin /
+    admin), check the "Lakehouse (Trino, read-only)" database, the five marts as datasets, and the role
+    `MCP Dashboard Builder`. Run a query in SQL Lab on `marts.mart_usage_vs_weather`.
+12. **MCP.** Copy `.mcp.json.example` to `.mcp.json`. Ask each of the example prompts in
+    `docs/mcp.md`; confirm the Superset MCP server lists tools, that a chart is created as
+    `mcp_agent`, and that the Trino server cannot read bronze.
+13. **Scheduler.** `make schedule`, wait an hour: new `station_status` rows each five minutes,
+    weather hourly. Count Iceberg data files per table and note the small-file growth.
+14. **Memory.** `podman stats --no-stream` with everything up; adjust `mem_limit` values.
+15. **Close out.** Replace the banner in the README, trim this file to the facts that remain
+    unverified, and mark the PR ready for review.
+
+## Known weak spots to look at first
+
+1. Polaris persistence and readiness settings (step 2).
+2. Iceberg table location validation for dlt-created tables (step 5).
+3. Credential vending against RustFS (step 4).
+4. Superset's permission names and the MCP path (steps 11 and 12).
+5. Memory of the monthly Dublin load (step 7).

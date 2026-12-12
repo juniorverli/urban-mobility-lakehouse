@@ -13,10 +13,10 @@ help:
 	@echo "Inspect:    make trino-cli"
 
 up:                ## core services: RustFS, Postgres, Polaris, catalog bootstrap, Trino
-	$(COMPOSE) up -d --build --wait trino
+	$(COMPOSE) up -d --build trino
 
-up-bi:             ## Superset, its MCP server and the dbt-built dataset registration
-	$(COMPOSE) --profile bi up -d --build --wait superset superset-mcp
+up-bi:             ## Superset and its MCP server
+	$(COMPOSE) --profile bi up -d --build superset superset-mcp
 
 down:
 	$(COMPOSE) --profile bi --profile jobs --profile schedule down
