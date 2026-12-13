@@ -322,3 +322,202 @@ full file), `gbfs.urbansharing.com/oslobysykkel.no`, `dev.hsl.fi/citybikes/...` 
 and Divvy S3 listings and licence pages, the Toronto, BIXI, Bluebikes and Divvy GBFS station lists,
 `archive-api.open-meteo.com/v1/archive` for seven cities, `open-meteo.com` licence and terms,
 `meteostat.net` docs and `data.meteostat.net/hourly/<year>.parquet` (HEAD and DuckDB range reads).
+
+---
+
+# Follow-up, 2026-12-13: Vancouver, Calgary and a sunny city
+
+Question from the owner: does Vancouver or Calgary have open bike-share trips, and is there a sunny
+city with open trips, so the project can contrast a cold or rainy city with a sunny one? Same method
+as above: light probes (headers, listings, byte ranges, first rows, SODA and CKAN API queries), no
+large downloads, no code changes, no containers. Row counts are again estimates unless marked
+"exact". Climate numbers are one year (2025) of ERA5 and indicative only.
+
+## 6. Short answer
+
+- **Vancouver (Mobi)** publishes trip files, but they are the weakest of the clean-looking
+  candidates: hours are rounded, the licence forbids publishing any part of the data, the files sit
+  on Google Drive, and I could not reach the GBFS feed. Worth adding only as an optional fifth city.
+- **Calgary has no bike share.** The city's open data holds scooter locations from Lime and Bird,
+  and only the latest 15-minute snapshot, not trips.
+- **Best sunny city: Buenos Aires (Ecobici)**, on data quality and licence: CC BY 2.5 AR, trip files
+  with end times, about 3.6 to 4.2 million trips a year, station ids that match the live GBFS feed.
+  **Austin is the runner-up** with the cleanest licence (public domain) and an API, but only about
+  370 000 trips a year and ids that do not match GBFS.
+- **Los Angeles is the sunniest** (11.1 hours a day in ERA5) but states no data licence and has
+  about 0.4 to 0.5 million trips a year. **Mexico City and Guadalajara** have large, current files
+  but no stated licence and personal columns. **Madrid and Barcelona** have no usable trip files.
+  **Australia** has none.
+- **Open-Meteo ERA5 covers all of them equally** in availability and licence (complete hourly
+  series for 2025 in all ten cities I tested), but not equally in accuracy: see section 7.
+- **Final set (four cities): Toronto, Oslo, Dublin, Buenos Aires.** Vancouver optional later;
+  Austin as the swap for Buenos Aires if a northern-hemisphere city matters more than volume.
+
+## 7. Candidates
+
+All trip files below are CSV unless stated. "Match" means the trip file's station id was checked
+against the live GBFS `station_information`.
+
+| City / system | Trip-level? | Fields | Period, cadence | Rows per year (est.) | Station ids vs GBFS | Licence, raw republish |
+|---|---|---|---|---|---|---|
+| **Vancouver, Mobi** ([system data](https://www.mobibikes.ca/en/system-data)) | Yes, monthly CSV, hosted on Google Drive (107 files linked) | `Departure`, `Return` (**rounded to the hour**), bike, electric flag, departure and return station as `0103 Stanley Park - ...`, plan name, distance (m), duration (s), operator's departure and return temperature (°C), stopover duration and count | January 2018 to November 2026, monthly (the November 2026 file is up) | About 1.2 million (2025: 168.5 MB over 12 files, 143 bytes a row in a 2 092-row sample) | **Not verified.** The 4-digit code at the start of the station string looks like a station code. The GBFS URL I found (`vancouver-gbfs.smoove.pro/gbfs/2/gbfs.json`) answered "only POST method is allowed" to a GET and has a certificate for another host | [Data License Agreement](https://storage.googleapis.com/mobibikes-customer-website/VBS_Data_License_Agreement_00478531x_C0163_docx_9fb90865c5/VBS_Data_License_Agreement_00478531x_C0163_docx_9fb90865c5.pdf): may not "host, stream, publish, distribute, sublicense, or sell the Data or any part thereof", except as source material in analyses for **non-commercial** purposes. **Raw trips may not be republished** |
+| **Calgary** | **No.** No docked system. The city's [Micromobility Locations](https://data.calgary.ca/d/8mci-3bzr) dataset is a 15-minute extract of the Lime and Bird `free_bike_status` feeds | `vendor, timestamp, instance_id, point, battery_pct, is_reserved, is_disabled, latitude, longitude` plus city districts | Continuous, "updated every 15 minutes". It holds **only the latest snapshot**: 396 Lime rows with one timestamp (2026-12-12 17:51) and one Bird placeholder row dated 1969 | not applicable (scooter positions, no trips; history exists only if we poll) | not applicable | Open Calgary Terms of Use (I did not read them in full) |
+| **Los Angeles, Metro Bike Share** ([data page](https://bikeshare.metro.net/about/data/)) | Yes, quarterly zip | `trip_id, duration` (minutes), `start_time, end_time` (local, `10/1/2025 0:00`), start and end station id, lat/lon, `bike_id, plan_duration, trip_route_category, passholder_type, bike_type` | July 2016 to 2026 Q3; a new quarter appears about 5 weeks after it ends | About 0.4 to 0.5 million (2025 zips total 8.8 MB; Q4 2025 CSV 13.1 MB, about 96 000 rows) | **Match after stripping a prefix**: trip `4245` is GBFS `bcycle_lametro_4245` (6 of 7 ids found) | **No licence stated** on the data page or in the user agreement text I searched. Treat as unlicensed |
+| **Austin, MetroBike** ([dataset](https://data.austintexas.gov/d/tyfh-5r8s), Socrata) | Yes, via API or CSV export | `trip_id, membership_type, bicycle_id, bike_type, checkout_datetime, checkout_kiosk_id, checkout_kiosk, return_kiosk_id, return_kiosk, trip_duration_minutes, month, year`. **No end time**: derive it from duration | 2013-12 to 2026-08-31, 2 916 660 rows; updated irregularly (last 2026-09-04) | **Exact:** 2023 283 965, 2024 252 498, 2025 372 389 | **No match** on ids: trips use `10010`, GBFS uses `1`, `10`, `100`. Names match for 86 percent of 2025 trips (321 259 of 372 389) | **Public Domain** in the dataset metadata. Raw republish fine |
+| **Mexico City, Ecobici** ([open data](https://ecobici.cdmx.gob.mx/en/open-data/)) | Yes, monthly CSV | `Genero_Usuario, Edad_Usuario, Bici, Ciclo_Estacion_Retiro, Fecha_Retiro, Hora_Retiro, Ciclo_EstacionArribo, Fecha_Arribo, Hora_Arribo` (`dd/mm/yyyy`, local) | 2010 to 2026-11, monthly (2026-11 file posted in December) | About 20 million (2025: about 1.2 GB over 11 files I listed plus February, 61 bytes a row) | **Match on `short_name`**, not `station_id`: 13 006 of 13 006 station references match `short_name`, only 9 395 happen to match `station_id` (a silent wrong join) | **None stated** on the data page; the terms page I opened is the user contract. Treat as unlicensed |
+| **Guadalajara, MiBici** ([open data](https://www.mibici.net/en/open-data/)) | Yes, monthly CSV | `Viaje_Id, Usuario_Id` (a user id), `Genero`, birth year, `Inicio_del_viaje, Fin_del_viaje` (local), `Origen_Id, Destino_Id` | 2014-12 to 2026-10, monthly; 40.6 million trips in total per the page | About 4.5 million (2025: 391 MB over 12 files, 87 bytes a row) | **Match on `station_id`**: 9 218 of 9 218 references (GBFS at `guadalajara.publicbikesystem.net`, the same platform as Toronto) | **None stated.** The terms page has no data clause |
+| **Buenos Aires, Ecobici** ([dataset](https://data.buenosaires.gob.ar/dataset/bicicletas-publicas), CKAN) | Yes, one zip per year (2010 onward) | `id_recorrido, duracion_recorrido` (s), `fecha_origen_recorrido, id_estacion_origen`, station name, address, long, lat, `fecha_destino_recorrido, id_estacion_destino`, name, address, long, lat, `id_usuario, modelo_bicicleta` (`FIT`...), `genero` | 2010 to 2025. The 2025 zip is 207.8 MB, last modified 2026-01-14; **updated once a year**, so no 2026 data until about January 2027 | 2024 about 3.6 million (802 MB CSV, 225 bytes a row); 2025 about 4.2 million (zip 207.8 MB against 176.3 MB for 2024) | **Match**: trip `513`, `498`, `460` are GBFS `station_id` values (`buenosaires.publicbikesystem.net/customer/gbfs/v2`, 390 stations); only 3 ids tried | **CC BY 2.5 AR** in the dataset metadata (licence text not opened). Republish allowed with attribution; drop `id_usuario` and `genero` |
+| **Madrid, BiciMAD** | **No for recent years.** Trip-level files stop at 2023 ([historicos 2017-2023](https://datos.emtmadrid.es/dataset/historicos-de-bicimad-2017_2023), ODC-By). From 2024-02-01 only a **daily total** of trips (`BiciMadViajesDia.csv`, `FECHA;VIAJES`, ODbL, updated 2026-11-15) | | | about 10 million trips in 2024 per the 2025 service charter | not checked | ODbL for the daily totals; the BiciMAD GBFS is tagged CC-NC |
+| **Barcelona, Bicing** | **No.** The CKAN "Bicing service use" dataset is a system-wide count of bikes in use every 5 minutes (`bikesInUsage, electricalBikesInUsage, mechanicalBikesInUsage`), for 2018 only; the station-status 7z files for 2026 are availability snapshots, like Dublin | | | | | CC BY 4.0 |
+| **Seville, Valencia** | I did not find trip files; I only checked by search, not on their portals | | | | | not assessed |
+| **Australia** | **No.** Melbourne Bike Share closed in 2019 and its open data is dock availability for 2011 to 2017; Brisbane CityCycle has monthly trip *counts*; NSW has a monthly patronage summary. Searched, not opened | | | | | not assessed |
+
+### Data quality traps found
+
+- **Vancouver:** times are rounded to the hour, which suits hourly weather but removes trip length
+  from the times (use the duration column). File layout drifts: the July 2025 file has
+  `Membership type`, `Stopover duration`; the November 2026 file has `Formula`, `Lock duration`,
+  `Number of bike locks`, and date strings change (`2025-07-21 18:00` against
+  `2026-07-31 21:00:00`). In the November 2026 file the first rows include trips with a departure
+  in July or October and a return of 2026-11-06 with duration 0 (open trips closed at month end).
+  The Drive links have to be scraped from the page and are rate-limited by Google.
+- **Austin:** the service was **unavailable from 24 May 2026 to 11 August 2026** (dataset note), so
+  2026 has no June or July. All 2025 trips are electric (`EFIT`). Traffic is concentrated around the
+  University of Texas campus (the top return kiosk takes 38 498 of 372 389 trips in 2025), so the
+  academic calendar competes with the weather. Trips under 2 minutes are removed.
+- **Los Angeles:** `M/D/YYYY H:MM` local strings, minute resolution; trips under 1 minute are
+  removed and lengths capped at 24 hours; a "Virtual Station" is used by staff.
+- **Mexico City:** files are ordered by **arrival** time, so the July file starts with trips that
+  left on 30 June. Station ids are padded strings (`009`); joining them as integers or on
+  `station_id` is wrong. The file has gender and age of every rider.
+- **Guadalajara:** the header is not UTF-8 (`A\xf1o_de_nacimiento`), so decode as Latin-1; every
+  row carries a `Usuario_Id`.
+- **Buenos Aires:** station name strings carry a prefix (`308 - SAN MARTIN II`) and long float
+  coordinates; `id_usuario` is written as a float (`992557.0`); `genero` is `MALE` or `FEMALE`.
+  Seasons are reversed (December to February is summer). Annual update only.
+- **Madrid:** older GBFS and station files are on different licences from the trips; do not mix.
+
+### What Open-Meteo ERA5 does for these cities
+
+I requested one year (2025-01-01 to 2025-12-31, `models=era5`, UTC) for each city centre. Every
+city returned all 8 760 hours for every variable (temperature, precipitation, snowfall, wind,
+cloud cover, sunshine duration, shortwave radiation). Licence and terms are the same as in section 3.
+
+| City | Grid cell used | Cell height | Rain 2025 | Hours with 0.1 mm or more | Mean temp | Sunshine (ERA5) | Snow |
+|---|---|---|---|---|---|---|---|
+| Dublin | 53.25, -6.25 | 11 m | 952 mm | 1 946 | 11.6 °C | 7.9 h/day | 0 cm |
+| Oslo | 60.00, 10.75 | 9 m | 1 050 mm | 2 109 | 8.9 °C | 7.7 h/day | 37 cm |
+| Toronto | 43.75, -79.50 | 87 m | 694 mm | 1 420 | 9.0 °C | 8.9 h/day | 116 cm |
+| Vancouver | 49.25, -123.00 | 37 m | 2 101 mm | 2 787 | 11.5 °C | 8.5 h/day | 8 cm |
+| Los Angeles | 34.00, -118.25 | 90 m | 446 mm | 582 | 18.3 °C | 11.1 h/day | 0 cm |
+| Austin | 30.25, -97.75 | 164 m | 776 mm | 1 071 | 22.0 °C | 9.8 h/day | 1 cm |
+| Mexico City | 19.50, -99.25 | 2 238 m | 1 223 mm | 2 171 | 17.3 °C | 10.4 h/day | 0 cm |
+| Guadalajara | 20.75, -103.25 | 1 546 m | 946 mm | 1 354 | 21.7 °C | 10.7 h/day | 0 cm |
+| Buenos Aires | -34.50, -58.50 | 29 m | 989 mm | 1 122 | 18.0 °C | 9.9 h/day | 0 cm |
+| Madrid | 40.50, -3.75 | 667 m | 628 mm | 1 297 | 15.5 °C | 10.1 h/day | 0 cm |
+
+Read this as follows. Availability and licence are equal everywhere. **Accuracy is not**:
+
+- The ERA5 grid is 0.25 degrees (about 25 to 30 km). The API snapped each request to the cells in
+  the table, which are up to 10 km from the city centre (Oslo's cell is about 10 km north).
+- Reanalysis places short convective storms badly, and those are what rain means in Austin, Mexico
+  City and Guadalajara. I expect the rain effect to be **weaker and noisier** there than in the
+  frontal rain of Dublin, Oslo or Vancouver. This is a known limitation of reanalysis that I did
+  not measure here. Say it on the dashboard if a sunny city is included.
+- Vancouver and Los Angeles sit beside mountains and sea; a 25 km cell smooths sharp gradients.
+- Mexico City and Guadalajara are at 1.5 to 2.2 km; ERA5 temperature there is a cell value and was
+  not checked against a station.
+- "Sunny" here means ERA5's modelled sunshine, not measured sunshine.
+
+## 8. Recommendation
+
+**Best sunny city: Buenos Aires.**
+
+| Criterion | Buenos Aires | Austin | Los Angeles |
+|---|---|---|---|
+| Licence, raw republish | CC BY 2.5 AR, allowed | Public domain, allowed | Not stated |
+| Trips per year | 3.6 to 4.2 million | 0.37 million | 0.4 to 0.5 million |
+| End time | Yes | No (duration only) | Yes |
+| Station ids vs GBFS | Match | No match (86 percent by name) | Match with a prefix |
+| Most recent full year | 2025 | 2025 (2026 has a 2.5-month outage) | 2025 |
+| ERA5 sun / wet hours | 9.9 h / 1 122 | 9.8 h / 1 071 | 11.1 h / 582 |
+| Cost | Southern hemisphere (flip seasons); annual updates; drop user columns | Small counts per station-hour, campus-driven | Licence needed first |
+
+I rank Buenos Aires first for volume, completeness and a clean licence, and because its reversed
+seasons help separate temperature from calendar. It is "sunny" only in the sense of about 10 hours
+a day and 1 100 wet hours (like Austin); Los Angeles is the truly dry, sunny case but fails the
+licence test today. Austin is the safer choice if you want a northern-hemisphere city and zero
+licence questions, at the price of about a tenth of the data.
+
+**Vancouver: not now.** It is the only measured *rainy and mild* candidate (2 101 mm and 2 787 wet
+hours in ERA5, against Dublin's 952 and 1 946), and about 1.2 million trips a year is workable.
+But raw trips may not be published, the files must be scraped from Google Drive, the layout drifts,
+the GBFS match is unverified, and Dublin already fills the "rainy, mild" slot (as an estimate).
+Add it later, behind a per-city flag, if the owner wants a measured rainy city and accepts that no
+Vancouver sample goes into the repo. Fixtures would have to be invented.
+
+**Final city set (four), ordered cold to sunny:**
+
+| City | Role | Data | Licence | Status |
+|---|---|---|---|---|
+| Toronto | Cold, snowy, continental | Measured trips, 7.8 million a year | OGL - Toronto | Recommended in section 1 |
+| Oslo | Cold, wet, northern | Measured trips, 1.2 million a year | NLOD 2.0 | Recommended in section 2 |
+| Dublin | Mild and rainy, the owner's city | Estimated usage from availability, plus measured cycle counters | CC BY | Labelled estimated |
+| Buenos Aires | Warm and sunny, reversed seasons | Measured trips, 3.6 to 4.2 million a year | CC BY 2.5 AR | New |
+
+Common period: 2024 and 2025 are complete for all four. Weather: ERA5 for all four, as in section
+3. Montreal, Vancouver, Austin, Los Angeles, Mexico City and Guadalajara stay out of the default
+run; Montreal, Mexico City and Guadalajara could come in if their operators confirm a licence in
+writing.
+
+**What this lets the project say:** the response of hourly trips to rain, temperature and wind in
+a cold, a rainy-mild (estimated) and a sunny city. The caveats from section 4 still hold, plus:
+four systems with different operators, fleets and fare rules; Dublin on a different footing; rain
+is modelled and likely worse in the sunny city's convective storms; a single sunny city is a case,
+not a class.
+
+**Size of the change on top of section 4:** one more trips source (yearly zip, Latin station names,
+float user id), one more city file, a hemisphere-aware season column in the weather mart. About
+150 to 250 lines of Python and a few dbt tests. Volumes: Buenos Aires adds 3.6 to 4.2 million raw
+trips a year and a download of 176 MB (2024) plus 208 MB (2025). Four cities for 2024 and 2025 come
+to about 25 million raw trips and 1.3 GB of downloads (Toronto and Oslo from section 5).
+
+## 9. Not verified in this follow-up
+
+- Whole files: I read zip directories, headers and first rows. Row counts are estimates except
+  Austin (exact, from the API) and the other ones marked exact.
+- Vancouver: the GBFS feed; whether the station code matches; the 2018 to 2024 file layouts; the
+  time zone of the rounded hours; Google Drive's behaviour for repeated downloads.
+- Buenos Aires: only 3 station ids checked against GBFS; the CC BY 2.5 AR text; time zone of the
+  trip times (assumed local, no offset); whether the 2025 file is complete to 31 December.
+- Los Angeles and Mexico City, Guadalajara: whether any licence exists elsewhere on the operators'
+  or governments' sites; I searched the pages and terms I could reach, not the contracts with the
+  cities.
+- Madrid's 2017 to 2023 trip files were not opened; Barcelona, Seville, Valencia and Australia
+  were checked by listing or search only.
+- Calgary's Open Calgary Terms of Use were not read.
+- Rain accuracy of ERA5 in convective climates (stated from general knowledge, not measured).
+- Licences are read as published, not reviewed by a lawyer.
+
+## 10. Decisions for the owner (additions)
+
+9. **Sunny city:** Buenos Aires (recommended), or Austin if a northern-hemisphere city with a
+   public-domain licence matters more than volume?
+10. **Vancouver:** skip, or add later as an optional measured rainy city with no raw data or
+    fixtures in the repo?
+11. **Final set:** accept Toronto, Oslo, Dublin (estimated) and Buenos Aires?
+12. **Licence requests:** worth emailing BIXI, MiBici and Ecobici for a written licence, so that
+    Montreal, Guadalajara or Mexico City can join later?
+13. **Years:** fix the analysis window at 2024 and 2025, the only two years complete in all four
+    cities.
+
+## Probe log (follow-up)
+
+`mobibikes.ca/en/system-data` (page, licence PDF, Google Drive file headers and ranges),
+`data.calgary.ca` (Socrata catalog, view metadata, SODA queries), `bikeshare.metro.net` (data page,
+zip headers and ranges, terms), `gbfs.bcycle.com/bcycle_lametro`, `data.austintexas.gov` (SODA
+queries on `tyfh-5r8s` and `qd73-bsdg`), `austin.publicbikesystem.net` GBFS, `ecobici.cdmx.gob.mx`
+and `mibici.net` (pages, HEAD requests, 400 KB byte ranges, terms pages), the two GBFS feeds,
+`data.buenosaires.gob.ar` CKAN, its zips (HEAD and ranges) and GBFS, `opendata-ajuntament.barcelona.cat`
+CKAN, `datos.emtmadrid.es` CKAN and the daily-totals CSV, Melbourne's open-data catalogue, three web
+searches (Mobi GBFS, BiciMAD, Australia) and ten `archive-api.open-meteo.com` requests, one year each.
