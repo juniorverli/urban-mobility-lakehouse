@@ -65,7 +65,47 @@ class WeatherHourly(BaseModel):
     snowfall_cm: float | None = None
     humidity_pct: float | None = None
     pressure_hpa: float | None = None
-    condition: str | None = None  # free-text sky/precipitation description where the source has one
+
+    _utc = field_validator("observed_at")(_require_utc)
+
+
+class Trip(BaseModel):
+    """One completed trip from a published trip file. Station ids are text, as in GBFS.
+
+    Rider-identifying columns (Buenos Aires `id_usuario` and `genero`) are never read into this
+    model. `user_type` is `member` or `casual` where the file says so, else None.
+    """
+
+    city: str
+    source: str
+    trip_id: str
+    started_at: datetime  # UTC
+    ended_at: datetime | None = None  # UTC
+    duration_s: int | None = None
+    start_station_id: str | None = None
+    end_station_id: str | None = None
+    start_station_name: str | None = None
+    end_station_name: str | None = None
+    start_lat: float | None = None
+    start_lon: float | None = None
+    end_lat: float | None = None
+    end_lon: float | None = None
+    user_type: str | None = None
+    bike_type: str | None = None  # as published, lower case
+
+    _utc = field_validator("started_at", "ended_at")(_require_utc)
+
+
+class CycleCount(BaseModel):
+    """Cyclists counted in one hour by one counter column (Dublin City Council)."""
+
+    city: str
+    source: str
+    counter_name: str  # normalised column header, without the "(Replacement ...)" notes
+    site: str  # the counter site the column belongs to
+    direction: str | None = None  # None for a site total
+    observed_at: datetime  # start of the hour (UTC)
+    cyclists: int
 
     _utc = field_validator("observed_at")(_require_utc)
 
@@ -127,10 +167,44 @@ WEATHER_HOURLY_COLUMNS = _hints(
         "snowfall_cm": {"data_type": "double"},
         "humidity_pct": {"data_type": "double"},
         "pressure_hpa": {"data_type": "double"},
-        "condition": {"data_type": "text"},
     },
 )
 
 STATION_KEY = ("city", "source", "station_id")
 STATION_STATUS_KEY = ("city", "source", "station_id", "reported_at")
 WEATHER_HOURLY_KEY = ("city", "source", "weather_station_id", "observed_at")
+
+TRIP_COLUMNS = _hints(
+    Trip,
+    {
+        "city": {"data_type": "text", "nullable": False},
+        "source": {"data_type": "text", "nullable": False},
+        "trip_id": {"data_type": "text", "nullable": False},
+        "started_at": {**TIMESTAMP, "nullable": False},
+        "ended_at": TIMESTAMP,
+        "duration_s": {"data_type": "bigint"},
+        "start_station_id": {"data_type": "text"},
+        "end_station_id": {"data_type": "text"},
+        "start_station_name": {"data_type": "text"},
+        "end_station_name": {"data_type": "text"},
+        "start_lat": {"data_type": "double"},
+        "start_lon": {"data_type": "double"},
+        "end_lat": {"data_type": "double"},
+        "end_lon": {"data_type": "double"},
+        "user_type": {"data_type": "text"},
+        "bike_type": {"data_type": "text"},
+    },
+)
+
+CYCLE_COUNT_COLUMNS = _hints(
+    CycleCount,
+    {
+        "city": {"data_type": "text", "nullable": False},
+        "source": {"data_type": "text", "nullable": False},
+        "counter_name": {"data_type": "text", "nullable": False},
+        "site": {"data_type": "text", "nullable": False},
+        "direction": {"data_type": "text"},
+        "observed_at": {**TIMESTAMP, "nullable": False},
+        "cyclists": {"data_type": "bigint"},
+    },
+)

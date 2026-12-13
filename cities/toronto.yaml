@@ -1,29 +1,34 @@
-# Toronto: Bike Share Toronto (GBFS) and Environment and Climate Change Canada hourly climate data.
+# Toronto: measured trips from the Bike Share Toronto ridership files (one zip per year, monthly CSVs
+# inside, local times). Stations come from the live GBFS feed. Weather is ERA5 from Open-Meteo.
 city: toronto
 name: Toronto
 country: CA
 timezone: America/Toronto
+hemisphere: north
 wave: 1
 bike_share:
   - type: gbfs
     source: bikeshare_toronto_gbfs
     discovery_url: https://tor.publicbikesystem.net/ube/gbfs/v1/
     language: en
-    license: Bike Share Toronto open data (City of Toronto, Open Government Licence - Toronto)
+    license: Bike Share Toronto open data (the live feed states no licence; unconfirmed)
+  - type: trips_csv
+    source: bikeshare_toronto_trips
+    layout: toronto
+    container: zip
+    url_template: https://opendata.toronto.ca/toronto.parking.authority/bike-share-toronto-ridership-data/bikeshare-ridership-{year}.zip
+    start_month: "2024-01"
+    end_month: "2025-12"
+    timestamp_tz: America/Toronto
+    max_periods_per_run: 1
+    license: Open Government Licence - Toronto
+    attribution: Contains information licensed under the Open Government Licence – Toronto.
 weather:
-  - type: eccc
-    source: eccc_climate_hourly
-    climate_identifier: "6158731"
-    station_name: TORONTO INTL A
-    start_date: 2026-11-01
-    priority: 1
-    license: Environment and Climate Change Canada, Open Government Licence - Canada
-  # ECCC hourly precipitation amounts are null at this airport station for recent months, so
-  # precipitation is filled from the Open-Meteo reanalysis (see the weather intermediate model).
   - type: open_meteo
-    source: open_meteo_archive
-    latitude: 43.677
-    longitude: -79.6306
-    start_date: 2026-11-01
-    priority: 2
-    license: CC BY 4.0 (Open-Meteo)
+    source: open_meteo_era5
+    latitude: 43.66
+    longitude: -79.39
+    start_date: 2024-01-01
+    end_date: 2025-12-31
+    license: CC BY 4.0 (Open-Meteo, ERA5)
+    attribution: Weather data by Open-Meteo.com (https://open-meteo.com/), contains modified Copernicus ERA5 data, CC BY 4.0

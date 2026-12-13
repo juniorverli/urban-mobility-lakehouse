@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import tempfile
+from collections.abc import Iterator, MutableMapping
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import httpx
 
 from urban_mobility.cities import (
     CityConfig,
-    EcccWeather,
+    CycleCounterFiles,
     GbfsFeed,
-    MetEireannWeather,
     OpenMeteoWeather,
     SmartDublinHistory,
+    TripFiles,
 )
 from urban_mobility.http import get_json
-from urban_mobility.models import Station, StationStatus, WeatherHourly
-from urban_mobility.sources import gbfs, smartdublin, weather
+from urban_mobility.models import CycleCount, Station, StationStatus, Trip, WeatherHourly
+from urban_mobility.sources import counters, gbfs, smartdublin, trips, weather
 
-ECCC_PAGE_SIZE = 1000
 OPEN_METEO_CHUNK_DAYS = 90
+LONG_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
 
 
 def _feed_url(client: httpx.Client, feed: GbfsFeed, name: str) -> str:
@@ -54,68 +56,62 @@ def stream_history_month(
     client: httpx.Client, city: CityConfig, feed: SmartDublinHistory, url: str
 ) -> Iterator[StationStatus]:
     """Stream one month's CSV. Monthly files are roughly 80 MB, so lines are never held at once."""
-    with client.stream("GET", url, timeout=httpx.Timeout(300.0, connect=15.0)) as response:
+    with client.stream("GET", url, timeout=LONG_TIMEOUT) as response:
         response.raise_for_status()
         yield from smartdublin.parse_history_rows(
             response.iter_lines(), city.city, feed.source, feed.timestamp_tz
         )
 
 
-def fetch_met_eireann(
-    client: httpx.Client, city: CityConfig, source: MetEireannWeather
-) -> list[WeatherHourly]:
-    rows: list[WeatherHourly] = []
-    for window in source.windows:
-        url = f"{source.api_base_url}/{source.station_slug}/{window}"
-        payload = get_json(client, url)
-        rows.extend(
-            weather.parse_met_eireann(
-                payload,
-                city.city,
-                source.source,
-                source.station_slug,
-                source.timestamp_tz,
-                source.wind_speed_unit,
+def download(client: httpx.Client, url: str, destination: Path) -> int:
+    """Stream `url` to a file on disk (never into memory) and return the byte count."""
+    size = 0
+    with client.stream("GET", url, timeout=LONG_TIMEOUT) as response:
+        response.raise_for_status()
+        with destination.open("wb") as handle:
+            for chunk in response.iter_bytes(1 << 20):
+                handle.write(chunk)
+                size += len(chunk)
+    return size
+
+
+def stream_trips(
+    client: httpx.Client,
+    city: CityConfig,
+    feed: TripFiles,
+    url: str,
+    stats: MutableMapping[str, int],
+) -> Iterator[Trip]:
+    """One period of trips. Monthly CSVs are streamed line by line. A yearly zip needs random access
+    to read, so it is saved to a temporary file first and its members are read one at a time; the
+    rows are never held in memory all at once."""
+    if feed.container == "csv":
+        with client.stream("GET", url, timeout=LONG_TIMEOUT) as response:
+            response.raise_for_status()
+            yield from trips.parse_trips(
+                feed.layout, response.iter_lines(), city.city, feed.source, feed.timestamp_tz, stats
             )
+        return
+    with tempfile.TemporaryDirectory(prefix="trips-") as tmp:
+        archive = Path(tmp) / "trips.zip"
+        download(client, url, archive)
+        for _name, lines in trips.zip_csv_members(archive):
+            yield from trips.parse_trips(
+                feed.layout, lines, city.city, feed.source, feed.timestamp_tz, stats
+            )
+
+
+def fetch_cycle_counts(
+    client: httpx.Client, city: CityConfig, feed: CycleCounterFiles, url: str
+) -> list[CycleCount]:
+    """One yearly counter CSV (under 1 MB)."""
+    response = client.get(url, timeout=httpx.Timeout(60.0, connect=15.0))
+    response.raise_for_status()
+    return list(
+        counters.parse_cycle_counts(
+            response.text.splitlines(), city.city, feed.source, feed.timestamp_tz
         )
-    unique = {r.observed_at: r for r in rows}
-    return [unique[k] for k in sorted(unique)]
-
-
-def fetch_eccc(
-    client: httpx.Client, city: CityConfig, source: EcccWeather, begin: date, end: date
-) -> list[WeatherHourly]:
-    """Pull [begin, end] by UTC hour. The API's `datetime` filter applies to LOCAL_DATE, so the
-    request is widened by one day on each side and trimmed on UTC_DATE afterwards."""
-    start_utc = datetime(begin.year, begin.month, begin.day, tzinfo=UTC)
-    end_utc = datetime(end.year, end.month, end.day, tzinfo=UTC) + timedelta(days=1)
-    window = (
-        f"{(begin - timedelta(days=1)).isoformat()}T00:00:00Z/"
-        f"{(end + timedelta(days=1)).isoformat()}T23:59:59Z"
     )
-    url = f"{source.api_base_url}/collections/climate-hourly/items"
-    rows: list[WeatherHourly] = []
-    offset = 0
-    while True:
-        payload = get_json(
-            client,
-            url,
-            params={
-                "f": "json",
-                "CLIMATE_IDENTIFIER": source.climate_identifier,
-                "datetime": window,
-                "sortby": "UTC_DATE",
-                "limit": ECCC_PAGE_SIZE,
-                "offset": offset,
-            },
-        )
-        page = weather.parse_eccc(payload, city.city, source.source)
-        rows.extend(page)
-        returned = int(payload.get("numberReturned") or len(payload.get("features", [])))
-        if returned < ECCC_PAGE_SIZE:
-            break
-        offset += ECCC_PAGE_SIZE
-    return [r for r in rows if start_utc <= r.observed_at < end_utc]
 
 
 def fetch_open_meteo(
@@ -134,6 +130,7 @@ def fetch_open_meteo(
                 source.longitude,
                 chunk_begin.isoformat(),
                 chunk_end.isoformat(),
+                source.model,
             ),
         )
         rows.extend(weather.parse_open_meteo(payload, city.city, source.source, station_id))

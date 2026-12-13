@@ -18,6 +18,7 @@ lakehouse = "urban_mobility.cli:main"
 
 [dependency-groups]
 dev = [
+    "duckdb>=2.0.1",
     "jinja2>=3.1.6",
     "pytest>=8,<10",
     "ruff>=0.8",
@@ -47,3 +48,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# One-line SQL strings are easier to read than wrapped ones.
+"tests/test_dbt_semantics.py" = ["E501"]

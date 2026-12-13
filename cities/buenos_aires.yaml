@@ -1,0 +1,35 @@
+# Buenos Aires: measured trips from the Ecobici yearly zips (local times, Spanish headers). The
+# portal updates once a year, so the newest complete year appears in January. Rider columns
+# (id_usuario, genero) are never read. Stations come from the live GBFS feed.
+city: buenos_aires
+name: Buenos Aires
+country: AR
+timezone: America/Argentina/Buenos_Aires
+hemisphere: south
+wave: 1
+bike_share:
+  - type: gbfs
+    source: ecobici_ba_gbfs
+    discovery_url: https://buenosaires.publicbikesystem.net/customer/gbfs/v2/gbfs.json
+    language: pt
+    license: Gobierno de la Ciudad de Buenos Aires (terms not reviewed for the live feed)
+  - type: trips_csv
+    source: ecobici_ba_trips
+    layout: buenos_aires
+    container: zip
+    url_template: https://cdn.buenosaires.gob.ar/datosabiertos/datasets/transporte-y-obras-publicas/bicicletas-publicas/recorridos-realizados-{year}.zip
+    start_month: "2024-01"
+    end_month: "2025-12"
+    timestamp_tz: America/Argentina/Buenos_Aires
+    max_periods_per_run: 1
+    license: CC BY 2.5 AR
+    attribution: "Ecobici trips (Bicicletas Publicas), Gobierno de la Ciudad de Buenos Aires, Secretaria de Transporte y Obras Publicas, https://data.buenosaires.gob.ar/dataset/bicicletas-publicas, licensed CC BY 2.5 AR. Aggregated and joined to weather by this project."
+weather:
+  - type: open_meteo
+    source: open_meteo_era5
+    latitude: -34.6
+    longitude: -58.42
+    start_date: 2024-01-01
+    end_date: 2025-12-31
+    license: CC BY 4.0 (Open-Meteo, ERA5)
+    attribution: Weather data by Open-Meteo.com (https://open-meteo.com/), contains modified Copernicus ERA5 data, CC BY 4.0

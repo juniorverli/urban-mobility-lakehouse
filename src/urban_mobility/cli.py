@@ -16,7 +16,7 @@ from pathlib import Path
 from urban_mobility.cities import load_cities
 from urban_mobility.settings import Settings
 
-PARTS_DEFAULT = ("station", "status", "history", "weather")
+PARTS_DEFAULT = ("station", "status", "history", "trips", "counters", "weather")
 # In loop mode only the snapshot feed runs every iteration; the rest runs every `slow_every`th.
 FAST_PARTS = frozenset({"status"})
 
@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--slow-every",
         type=int,
         default=12,
-        help="in loop mode, run station/weather/history only every Nth iteration (default 12)",
+        help="in loop mode, run everything but status only every Nth iteration (default 12)",
     )
     ingest.add_argument(
         "--loop-seconds",
@@ -74,8 +74,8 @@ def cmd_validate(settings: Settings) -> int:
     cities = load_cities(settings.cities_dir, max_wave=2)
     for c in cities:
         print(
-            f"{c.city}: wave {c.wave}, {len(c.bike_share)} bike feed(s), "
-            f"{len(c.weather)} weather source(s), tz {c.timezone}"
+            f"{c.city}: {c.measurement}, {len(c.bike_share)} bike source(s), "
+            f"{len(c.counters)} counter source(s), {c.hemisphere} hemisphere, tz {c.timezone}"
         )
     return 0
 

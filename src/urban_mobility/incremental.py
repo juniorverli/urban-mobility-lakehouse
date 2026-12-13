@@ -4,9 +4,11 @@ Three mechanisms, one per kind of source:
 
 * live snapshot feeds: a per-station cursor (`last reported_at`), so re-polling a feed that has not
   changed emits nothing;
-* batch history files: a list of completed months, processed oldest first, a few per run;
-* weather windows: resume from the last loaded hour minus a small overlap, in bounded chunks. The
-  weather table is loaded with an upsert on its natural key, so the overlap is harmless.
+* batch files (Dublin history, trip files, cycle counters): a list of completed periods, processed
+  oldest first, a few per run, a period only marked done when all of it was read;
+* weather windows: resume from the last loaded hour minus a small overlap, in bounded chunks, up
+  to the end of the analysis window. The weather table is loaded with an upsert on its natural
+  key, so the overlap is harmless.
 """
 
 from __future__ import annotations
@@ -47,10 +49,22 @@ def filter_new_status(
 
 
 def months_to_process(
-    available: dict[str, str], start_month: str, completed: list[str], limit: int
+    available: dict[str, str],
+    start_month: str,
+    completed: list[str],
+    limit: int,
+    end_month: str | None = None,
 ) -> list[str]:
-    """Months present in the source, from `start_month`, not yet completed, oldest first."""
-    pending = [m for m in sorted(available) if m >= start_month and m not in set(completed)]
+    """Periods present in the source, from `start_month` to `end_month`, not yet completed, oldest
+    first. Periods are sortable strings such as `2025-03` or `2025`."""
+    done = set(completed)
+    pending = [
+        m
+        for m in sorted(available)
+        if m >= start_month[: len(m)]
+        and m not in done
+        and (end_month is None or m <= end_month[: len(m)])
+    ]
     return pending[:limit]
 
 
@@ -62,13 +76,17 @@ def plan_window(
     overlap_days: int = 2,
     max_span_days: int = 31,
     end_lag_days: int = 0,
+    end_date: date | None = None,
 ) -> tuple[date, date] | None:
-    """Next [begin, end] (inclusive) date window to fetch, or None when caught up."""
+    """Next [begin, end] (inclusive) date window to fetch, or None when caught up. `end_date`
+    closes the analysis window: nothing after it is requested."""
     if last_observed is None:
         begin = start_date
     else:
         begin = max(start_date, last_observed.astimezone(UTC).date() - timedelta(days=overlap_days))
     end = today - timedelta(days=end_lag_days)
+    if end_date is not None:
+        end = min(end, end_date)
     if begin > end:
         return None
     end = min(end, begin + timedelta(days=max_span_days - 1))
@@ -83,10 +101,14 @@ def iter_windows(
     overlap_days: int = 2,
     max_span_days: int = 31,
     end_lag_days: int = 0,
+    end_date: date | None = None,
     max_windows: int = 24,
 ) -> Iterator[tuple[date, date]]:
-    """Successive windows that walk from the resume point up to `today - end_lag_days`."""
+    """Successive windows that walk from the resume point up to `today - end_lag_days`, or to
+    `end_date` if that is earlier."""
     final = today - timedelta(days=end_lag_days)
+    if end_date is not None:
+        final = min(final, end_date)
     window = plan_window(
         start_date=start_date,
         last_observed=last_observed,
@@ -94,6 +116,7 @@ def iter_windows(
         overlap_days=overlap_days,
         max_span_days=max_span_days,
         end_lag_days=end_lag_days,
+        end_date=end_date,
     )
     count = 0
     while window is not None and count < max_windows:
@@ -107,17 +130,6 @@ def iter_windows(
 
 def newest_observation(rows: list[WeatherHourly]) -> datetime | None:
     return max((r.observed_at for r in rows), default=None)
-
-
-def drop_already_loaded(
-    rows: list[WeatherHourly], last_observed: datetime | None, overlap_hours: int = 6
-) -> list[WeatherHourly]:
-    """For sources that always return a rolling window (Met Eireann), skip rows older than the
-    resume point minus a small overlap. Newer or overlapping rows are upserted downstream."""
-    if last_observed is None:
-        return rows
-    floor = last_observed - timedelta(hours=overlap_hours)
-    return [r for r in rows if r.observed_at >= floor]
 
 
 def as_state_timestamp(value: datetime) -> str:

@@ -1,7 +1,8 @@
 """City configuration: one YAML file per city, validated into typed models.
 
-The ingestion code never mentions a city by name. A city is a bike-share feed (or two) plus one or
-more weather sources, described in `cities/<city>.yaml`.
+The ingestion code never mentions a city by name. A city is a set of bike-share sources (trip
+files, or availability feeds when no trips are published), optional cycle counters and one weather
+source, described in `cities/<city>.yaml`.
 """
 
 from __future__ import annotations
@@ -36,12 +37,17 @@ def _check_https(url: str) -> str:
 
 
 class GbfsFeed(_Strict):
-    """A live GBFS feed. Station status is a snapshot, not a trip log."""
+    """A live GBFS feed. Station status is a snapshot, not a trip log.
+
+    Stations are always loaded from it. Availability snapshots are polled only when `poll_status`
+    is set: that is how Dublin's usage is estimated. Cities with trip files do not need it.
+    """
 
     type: Literal["gbfs"] = "gbfs"
     source: str = Field(pattern=CITY_ID_PATTERN)
     discovery_url: str
     language: str = "en"
+    poll_status: bool = False
     license: str
     license_url: str | None = None
 
@@ -57,66 +63,117 @@ class SmartDublinHistory(_Strict):
     # How to read the naive `last_reported` strings. Unverified for Smart Dublin: see STATUS.md.
     timestamp_tz: str = "UTC"
     start_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    end_month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
     max_months_per_run: int = Field(default=1, ge=1, le=12)
     license: str
+    attribution: str
 
     _https = field_validator("ckan_package_url")(_check_https)
     _tz = field_validator("timestamp_tz")(_check_timezone)
 
 
-BikeFeed = Annotated[GbfsFeed | SmartDublinHistory, Field(discriminator="type")]
+class TripFiles(_Strict):
+    """Published trip files: one zip per year (`zip`) or one CSV per month (`csv`).
 
+    `layout` names the column mapping (see `sources/trips.py`). `url_template` takes `{year}` and,
+    for monthly files, `{month}`. Times without an offset are read in `timestamp_tz`.
+    """
 
-class MetEireannWeather(_Strict):
-    type: Literal["met_eireann"] = "met_eireann"
+    type: Literal["trips_csv"] = "trips_csv"
     source: str = Field(pattern=CITY_ID_PATTERN)
-    station_slug: str
-    station_name: str
-    api_base_url: str = "https://prodapi.metweb.ie/observations"
-    # Windows exposed by the API. Older data is not available from it.
-    windows: list[Literal["yesterday", "today"]] = ["yesterday", "today"]
+    layout: Literal["toronto", "oslo", "buenos_aires"]
+    container: Literal["zip", "csv"]
+    url_template: str
+    start_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    end_month: str = Field(pattern=r"^\d{4}-\d{2}$")
     timestamp_tz: str = "UTC"
-    wind_speed_unit: Literal["kmh", "knots", "ms"] = "kmh"
-    priority: int = Field(default=1, ge=1)
+    max_periods_per_run: int = Field(default=2, ge=1, le=36)
     license: str
+    attribution: str
 
-    _https = field_validator("api_base_url")(_check_https)
+    _https = field_validator("url_template")(_check_https)
+    _tz = field_validator("timestamp_tz")(_check_timezone)
+
+    @model_validator(mode="after")
+    def _template_matches_container(self) -> TripFiles:
+        if "{year}" not in self.url_template:
+            raise ValueError("url_template needs {year}")
+        if self.container == "csv" and "{month}" not in self.url_template:
+            raise ValueError("monthly files need {month} in url_template")
+        if self.end_month < self.start_month:
+            raise ValueError("end_month is before start_month")
+        return self
+
+    def periods(self) -> dict[str, str]:
+        """{period key: url}. A zip period is a year (`2024`), a csv period a month (`2024-05`)."""
+        first_year, first_month = (int(x) for x in self.start_month.split("-"))
+        last_year, last_month = (int(x) for x in self.end_month.split("-"))
+        found: dict[str, str] = {}
+        if self.container == "zip":
+            for year in range(first_year, last_year + 1):
+                found[f"{year}"] = self.url_template.format(year=year)
+            return found
+        year, month = first_year, first_month
+        while (year, month) <= (last_year, last_month):
+            found[f"{year}-{month:02d}"] = self.url_template.format(year=year, month=f"{month:02d}")
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        return found
+
+
+BikeFeed = Annotated[GbfsFeed | SmartDublinHistory | TripFiles, Field(discriminator="type")]
+
+
+class CounterFile(_Strict):
+    period: str = Field(pattern=r"^\d{4}$")
+    url: str
+
+    _https = field_validator("url")(_check_https)
+
+
+class CycleCounterFiles(_Strict):
+    """Wide CSVs of hourly cycle counts (Dublin City Council counters). Not bike share."""
+
+    type: Literal["cycle_counts_csv"] = "cycle_counts_csv"
+    source: str = Field(pattern=CITY_ID_PATTERN)
+    files: list[CounterFile] = Field(min_length=1)
+    timestamp_tz: str = "Europe/Dublin"
+    license: str
+    attribution: str
+
     _tz = field_validator("timestamp_tz")(_check_timezone)
 
 
-class EcccWeather(_Strict):
-    type: Literal["eccc"] = "eccc"
-    source: str = Field(pattern=CITY_ID_PATTERN)
-    climate_identifier: str = Field(pattern=r"^\d{7}$")
-    station_name: str
-    api_base_url: str = "https://api.weather.gc.ca"
-    start_date: date
-    priority: int = Field(default=1, ge=1)
-    license: str
-
-    _https = field_validator("api_base_url")(_check_https)
-
-
 class OpenMeteoWeather(_Strict):
-    """Gridded reanalysis used to fill history where station files are not available."""
+    """ERA5 reanalysis from the Open-Meteo archive: the one weather source for every city.
+
+    ERA5 is a 0.25 degree grid, so precipitation is modelled, not gauged. The archive trails real
+    time by about six days. `end_date` closes the analysis window.
+    """
 
     type: Literal["open_meteo"] = "open_meteo"
     source: str = Field(pattern=CITY_ID_PATTERN)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     api_base_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    model: Literal["era5"] = "era5"
     start_date: date
-    # The archive trails real time by a few days.
+    end_date: date
     end_lag_days: int = Field(default=6, ge=0)
-    priority: int = Field(default=2, ge=1)
+    # Days re-fetched on every run, because ERA5T values are revised after a few weeks.
+    overlap_days: int = Field(default=10, ge=0)
     license: str
+    attribution: str
 
     _https = field_validator("api_base_url")(_check_https)
 
+    @model_validator(mode="after")
+    def _window(self) -> OpenMeteoWeather:
+        if self.end_date < self.start_date:
+            raise ValueError("end_date is before start_date")
+        return self
 
-WeatherSource = Annotated[
-    MetEireannWeather | EcccWeather | OpenMeteoWeather, Field(discriminator="type")
-]
+
+WeatherSource = OpenMeteoWeather
 
 
 class CityConfig(_Strict):
@@ -124,18 +181,27 @@ class CityConfig(_Strict):
     name: str
     country: str = Field(pattern=r"^[A-Z]{2}$")
     timezone: str
+    hemisphere: Literal["north", "south"]
     wave: Literal[1, 2] = 1
     bike_share: list[BikeFeed] = Field(min_length=1)
-    weather: list[WeatherSource] = Field(min_length=1)
+    counters: list[CycleCounterFiles] = []
+    weather: list[WeatherSource] = Field(min_length=1, max_length=1)
 
     _tz = field_validator("timezone")(_check_timezone)
 
     @model_validator(mode="after")
-    def _unique_sources(self) -> CityConfig:
-        names = [f.source for f in self.bike_share] + [w.source for w in self.weather]
+    def _consistent(self) -> CityConfig:
+        names = (
+            [f.source for f in self.bike_share]
+            + [c.source for c in self.counters]
+            + [w.source for w in self.weather]
+        )
         dupes = {n for n in names if names.count(n) > 1}
         if dupes:
             raise ValueError(f"duplicate source names in {self.city}: {sorted(dupes)}")
+        latitude = self.weather[0].latitude
+        if (latitude < 0) != (self.hemisphere == "south"):
+            raise ValueError(f"{self.city}: hemisphere {self.hemisphere} contradicts latitude")
         return self
 
     @property
@@ -145,6 +211,15 @@ class CityConfig(_Strict):
     @property
     def history_feeds(self) -> list[SmartDublinHistory]:
         return [f for f in self.bike_share if isinstance(f, SmartDublinHistory)]
+
+    @property
+    def trip_feeds(self) -> list[TripFiles]:
+        return [f for f in self.bike_share if isinstance(f, TripFiles)]
+
+    @property
+    def measurement(self) -> str:
+        """`trips` when the city has trip files, else usage is estimated from availability."""
+        return "trips" if self.trip_feeds else "estimated_from_availability"
 
 
 def load_city(path: Path) -> CityConfig:

@@ -1,13 +1,15 @@
 """The single, city-agnostic dlt pipeline.
 
 Resources loop over the configured cities; nothing here knows which cities exist. Iceberg tables
-(`bronze.station`, `bronze.station_status`, `bronze.weather_hourly`) are written straight into the
-Polaris catalog through dlt's filesystem destination with `table_format="iceberg"`.
+(`bronze.station`, `bronze.station_status`, `bronze.trip`, `bronze.cycle_count_hourly`,
+`bronze.weather_hourly`) are written straight into the Polaris catalog through dlt's filesystem
+destination with `table_format="iceberg"`.
 """
 
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -17,18 +19,15 @@ import dlt
 import httpx
 
 from urban_mobility import fetch, incremental
-from urban_mobility.cities import (
-    CityConfig,
-    EcccWeather,
-    MetEireannWeather,
-    OpenMeteoWeather,
-)
+from urban_mobility.cities import CityConfig, OpenMeteoWeather
 from urban_mobility.dlt_config import apply_catalog_config, filesystem_destination
 from urban_mobility.http import make_client
 from urban_mobility.models import (
+    CYCLE_COUNT_COLUMNS,
     STATION_COLUMNS,
     STATION_KEY,
     STATION_STATUS_COLUMNS,
+    TRIP_COLUMNS,
     WEATHER_HOURLY_COLUMNS,
     WEATHER_HOURLY_KEY,
 )
@@ -36,7 +35,7 @@ from urban_mobility.settings import Settings
 
 log = logging.getLogger(__name__)
 
-PARTS = ("station", "status", "history", "weather")
+PARTS = ("station", "status", "history", "trips", "counters", "weather")
 BATCH_SIZE = 50_000
 UPSERT = {"disposition": "merge", "strategy": "upsert"}
 
@@ -96,6 +95,8 @@ def build_source(
         with client_factory() as client:
             for city in cities:
                 for feed in city.gbfs_feeds:
+                    if not feed.poll_status:
+                        continue
                     try:
                         rows = fetch.fetch_station_status(client, city, feed, now())
                     except Exception as exc:
@@ -137,6 +138,7 @@ def build_source(
                         feed.start_month,
                         completed.get(key, []),
                         feed.max_months_per_run,
+                        feed.end_month,
                     )
                     for month in todo:
                         log.info("history %s: loading %s", key, month)
@@ -155,6 +157,86 @@ def build_source(
                             report.record(f"history {key} {month}", exc)
                             break  # keep the month pending; do not mark it completed
                         completed.setdefault(key, []).append(month)
+
+    @dlt.resource(
+        name="trip",
+        table_name="trip",
+        write_disposition="append",
+        columns=TRIP_COLUMNS,
+        table_format="iceberg",
+    )
+    def trip() -> Iterator[list[dict[str, Any]]]:
+        # Append plus a list of finished periods, not an upsert: a year of Toronto is millions of
+        # rows. A period that fails half way stays pending and may load twice; stg_trip
+        # de-duplicates on (city, source, trip_id).
+        state = dlt.current.resource_state()
+        completed: dict[str, list[str]] = state.setdefault("completed_periods", {})
+        with client_factory() as client:
+            for city in cities:
+                for feed in city.trip_feeds:
+                    key = f"{city.city}|{feed.source}"
+                    available = feed.periods()
+                    todo = incremental.months_to_process(
+                        available,
+                        feed.start_month,
+                        completed.get(key, []),
+                        feed.max_periods_per_run,
+                        feed.end_month,
+                    )
+                    for period in todo:
+                        log.info("trips %s: loading %s", key, period)
+                        stats: Counter[str] = Counter()
+                        batch: list[Any] = []
+                        try:
+                            for row in fetch.stream_trips(
+                                client, city, feed, available[period], stats
+                            ):
+                                batch.append(row)
+                                if len(batch) >= BATCH_SIZE:
+                                    yield _dump(batch)
+                                    batch = []
+                            if batch:
+                                yield _dump(batch)
+                        except Exception as exc:
+                            report.record(f"trips {key} {period}", exc)
+                            break  # keep the period pending; do not mark it completed
+                        log.info(
+                            "trips %s %s: %d trips, %d unreadable rows skipped",
+                            key,
+                            period,
+                            stats["rows"],
+                            stats["skipped"],
+                        )
+                        if stats["rows"] == 0:
+                            report.record(f"trips {key} {period}", ValueError("no readable rows"))
+                            break
+                        completed.setdefault(key, []).append(period)
+
+    @dlt.resource(
+        name="cycle_count_hourly",
+        table_name="cycle_count_hourly",
+        write_disposition="append",
+        columns=CYCLE_COUNT_COLUMNS,
+        table_format="iceberg",
+    )
+    def cycle_count_hourly() -> Iterator[list[dict[str, Any]]]:
+        state = dlt.current.resource_state()
+        completed: dict[str, list[str]] = state.setdefault("completed_periods", {})
+        with client_factory() as client:
+            for city in cities:
+                for feed in city.counters:
+                    key = f"{city.city}|{feed.source}"
+                    for file in sorted(feed.files, key=lambda f: f.period):
+                        if file.period in completed.get(key, []):
+                            continue
+                        try:
+                            rows = fetch.fetch_cycle_counts(client, city, feed, file.url)
+                        except Exception as exc:
+                            report.record(f"counters {key} {file.period}", exc)
+                            continue
+                        if rows:
+                            yield _dump(rows)
+                        completed.setdefault(key, []).append(file.period)
 
     @dlt.resource(
         name="weather_hourly",
@@ -191,6 +273,8 @@ def build_source(
         "station": station,
         "status": station_status_live,
         "history": station_status_history,
+        "trips": trip,
+        "counters": cycle_count_hourly,
         "weather": weather_hourly,
     }
     resources = [available[p] for p in PARTS if p in parts]
@@ -205,25 +289,19 @@ def build_source(
 def _weather_batches(
     client: httpx.Client,
     city: CityConfig,
-    src: MetEireannWeather | EcccWeather | OpenMeteoWeather,
+    src: OpenMeteoWeather,
     resume: datetime | None,
     today: Any,
 ) -> Iterator[list[Any]]:
-    if isinstance(src, MetEireannWeather):
-        rows = fetch.fetch_met_eireann(client, city, src)
-        yield incremental.drop_already_loaded(rows, resume)
-        return
-    end_lag = src.end_lag_days if isinstance(src, OpenMeteoWeather) else 0
     for begin, end in incremental.iter_windows(
         start_date=src.start_date,
         last_observed=resume,
         today=today,
-        end_lag_days=end_lag,
+        overlap_days=src.overlap_days,
+        end_lag_days=src.end_lag_days,
+        end_date=src.end_date,
     ):
-        if isinstance(src, EcccWeather):
-            yield fetch.fetch_eccc(client, city, src, begin, end)
-        else:
-            yield fetch.fetch_open_meteo(client, city, src, begin, end)
+        yield fetch.fetch_open_meteo(client, city, src, begin, end)
 
 
 def run_ingest(

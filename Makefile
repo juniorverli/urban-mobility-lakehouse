@@ -8,7 +8,7 @@ CITIES  ?=
 
 help:
 	@echo "Stack:      make up | up-bi | down | clean"
-	@echo "Data:       make ingest [CITIES=dublin,toronto] | backfill | schedule | transform | docs"
+	@echo "Data:       make ingest [CITIES=oslo,toronto] | backfill | schedule | transform | docs"
 	@echo "Dev:        make check   (ruff + pytest, no containers needed)"
 	@echo "Inspect:    make trino-cli"
 
@@ -27,11 +27,11 @@ clean:             ## stop everything and delete all volumes (data is lost)
 bootstrap:         ## re-run the idempotent bucket and catalog bootstrap
 	$(COMPOSE) run --rm lakehouse-init
 
-ingest:            ## one ingest pass (stations, status, history month, weather)
+ingest:            ## one ingest pass (stations, trip files, counters, history, weather)
 	$(COMPOSE) --profile jobs run --rm ingest ingest $(if $(CITIES),--cities $(CITIES),)
 
-backfill:          ## load one more month of Dublin history per run; repeat as needed
-	$(COMPOSE) --profile jobs run --rm ingest ingest --cities dublin --parts station,history,weather
+backfill:          ## load the next 3 months of Dublin availability history; repeat until done
+	$(COMPOSE) --profile jobs run --rm ingest ingest --cities dublin --parts station,history,counters,weather
 
 schedule:          ## poll the live feeds every 5 minutes in the background
 	$(COMPOSE) --profile schedule up -d --build scheduler

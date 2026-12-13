@@ -27,20 +27,28 @@ def test_toronto_integer_flags_and_ebike_types(load_json):
     assert rows[0].bikes_disabled == 4
 
 
-def test_bixi_ebikes_direct_field(load_json):
-    rows = gbfs.parse_station_status(
-        load_json("bixi_gbfs_station_status.json"), "montreal", "b", NOW
-    )
-    assert rows[0].bikes_available == 10
-    assert rows[0].ebikes_available == 0
-    assert rows[0].docks_available == 9
+def test_direct_ebike_field():
+    payload = {
+        "data": {
+            "stations": [
+                {
+                    "station_id": "3",
+                    "num_bikes_available": 10,
+                    "num_ebikes_available": 2,
+                    "num_docks_available": 9,
+                    "last_reported": 1797016000,
+                }
+            ]
+        }
+    }
+    row = gbfs.parse_station_status(payload, "x", "s", NOW)[0]
+    assert (row.bikes_available, row.ebikes_available, row.docks_available) == (10, 2, 9)
 
 
 def test_all_cities_normalise_to_the_same_shape(load_json):
     cases = [
         ("dublin_gbfs_station_status.json", "dublin"),
         ("toronto_gbfs_station_status.json", "toronto"),
-        ("bixi_gbfs_station_status.json", "montreal"),
     ]
     shapes = set()
     for name, city in cases:

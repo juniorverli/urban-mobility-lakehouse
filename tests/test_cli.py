@@ -2,7 +2,7 @@ from urban_mobility import cli
 
 
 def test_parts_for_iteration_runs_everything_first_then_only_fast_parts():
-    parts = ["station", "status", "history", "weather"]
+    parts = ["station", "status", "history", "trips", "counters", "weather"]
     assert cli.parts_for_iteration(parts, 0, 12) == set(parts)
     assert cli.parts_for_iteration(parts, 1, 12) == {"status"}
     assert cli.parts_for_iteration(parts, 11, 12) == {"status"}
@@ -25,3 +25,9 @@ def test_parser_accepts_documented_commands():
     ]
     assert parser.parse_args(["transform", "--select", "marts"]).select == "marts"
     assert parser.parse_args(["bootstrap"]).command == "bootstrap"
+
+
+def test_every_pipeline_part_is_a_cli_default():
+    from urban_mobility.pipeline import PARTS
+
+    assert set(cli.PARTS_DEFAULT) == set(PARTS)

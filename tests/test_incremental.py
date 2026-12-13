@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
 from urban_mobility import incremental
-from urban_mobility.models import StationStatus, WeatherHourly
+from urban_mobility.models import StationStatus
 
 
 def _status(station: str, minute: int, bikes: int = 5) -> StationStatus:
@@ -61,6 +61,18 @@ def test_months_to_process_orders_filters_and_limits():
     assert incremental.months_to_process(available, "2026-06", [], 5) == []
 
 
+def test_months_to_process_works_for_yearly_periods_and_an_end_month():
+    available = {"2023": "u", "2024": "u", "2025": "u", "2026": "u"}
+    assert incremental.months_to_process(available, "2024-01", [], 5, "2025-12") == ["2024", "2025"]
+    assert incremental.months_to_process(available, "2024-01", ["2024"], 5, "2025-12") == ["2025"]
+    months = {f"2025-{m:02d}": "u" for m in range(1, 13)}
+    assert incremental.months_to_process(months, "2025-03", [], 12, "2025-05") == [
+        "2025-03",
+        "2025-04",
+        "2025-05",
+    ]
+
+
 def test_plan_window_first_run_starts_at_config_and_is_capped():
     window = incremental.plan_window(
         start_date=date(2026, 1, 1), last_observed=None, today=date(2026, 12, 12)
@@ -118,18 +130,50 @@ def test_iter_windows_respects_max_windows():
     assert len(windows) == 2
 
 
-def test_drop_already_loaded_keeps_overlap():
-    def row(hour: int) -> WeatherHourly:
-        return WeatherHourly(
-            city="dublin",
-            source="met",
-            weather_station_id="dublin",
-            observed_at=datetime(2026, 12, 11, hour, tzinfo=UTC),
-        )
-
-    rows = [row(h) for h in (0, 6, 12, 18)]
-    kept = incremental.drop_already_loaded(
-        rows, datetime(2026, 12, 11, 12, tzinfo=UTC), overlap_hours=6
+def test_end_date_closes_the_window():
+    window = incremental.plan_window(
+        start_date=date(2024, 1, 1),
+        last_observed=datetime(2025, 12, 20, tzinfo=UTC),
+        today=date(2026, 12, 13),
+        overlap_days=0,
+        end_date=date(2025, 12, 31),
     )
-    assert [r.observed_at.hour for r in kept] == [6, 12, 18]
-    assert incremental.drop_already_loaded(rows, None) == rows
+    assert window == (date(2025, 12, 20), date(2025, 12, 31))
+    assert incremental.plan_window(
+        start_date=date(2024, 1, 1),
+        last_observed=datetime(2025, 12, 31, 23, tzinfo=UTC),
+        today=date(2026, 12, 13),
+        overlap_days=0,
+        end_date=date(2025, 12, 31),
+    ) == (date(2025, 12, 31), date(2025, 12, 31))
+
+
+def test_a_two_year_window_is_walked_without_gaps_and_stops_at_the_end_date():
+    windows = list(
+        incremental.iter_windows(
+            start_date=date(2024, 1, 1),
+            last_observed=None,
+            today=date(2026, 12, 13),
+            end_lag_days=6,
+            end_date=date(2025, 12, 31),
+            max_windows=40,
+        )
+    )
+    assert windows[0][0] == date(2024, 1, 1)
+    assert windows[-1][1] == date(2025, 12, 31)
+    for (_, end), (begin, _) in zip(windows, windows[1:], strict=False):
+        assert (begin - end).days == 1
+
+
+def test_a_finished_window_re_fetches_only_the_overlap():
+    windows = list(
+        incremental.iter_windows(
+            start_date=date(2024, 1, 1),
+            last_observed=datetime(2025, 12, 31, 23, tzinfo=UTC),
+            today=date(2026, 12, 13),
+            overlap_days=10,
+            end_lag_days=6,
+            end_date=date(2025, 12, 31),
+        )
+    )
+    assert windows == [(date(2025, 12, 21), date(2025, 12, 31))]

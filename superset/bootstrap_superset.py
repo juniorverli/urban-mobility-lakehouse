@@ -26,8 +26,10 @@ MARTS = [
     "dim_city",
     "dim_station",
     "fct_station_activity_hourly",
+    "fct_cycle_count_hourly",
     "fct_weather_hourly",
     "mart_usage_vs_weather",
+    "mart_dublin_proxy_vs_counters",
 ]
 MCP_ROLE = "MCP Dashboard Builder"
 MCP_USER = os.environ.get("MCP_SUPERSET_USER", "mcp_agent")
