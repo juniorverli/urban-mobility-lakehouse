@@ -1,37 +1,46 @@
 # Status
 
-Updated 2026-12-12. **Code complete. Never run end to end.** No container was started at any point
-while this was written: not RustFS, Polaris, Trino, Superset, nor any compose command. Everything
-below says exactly what was and was not exercised, so nothing here should be read as "it works"
-beyond the offline items.
+Updated 2026-12-13. **Code complete. Never run end to end.** No container was started and the full
+trip files were not downloaded at any point while this was written: not RustFS, Polaris, Trino,
+Superset, nor any compose command. Everything below says exactly what was and was not exercised,
+so nothing here should be read as "it works" beyond the offline items.
 
 ## What was actually run (offline only)
 
 | Check | Result |
 |---|---|
-| `uv sync --all-groups`, `uv lock` | Resolves; dlt 1.33.0, pyiceberg 0.12.0, dbt-core 1.12.8, dbt-trino 1.12.0 together in one lock |
-| `uv run pytest` | About 100 tests pass (parsers on real fixtures, config validation, incremental logic, offline dlt extract with a fake HTTP transport, Polaris bootstrap against a mock, compose static checks, dbt SQL syntax) |
-| A real dlt load into a local Iceberg catalog (dlt's SQLite fallback, local disk, fake HTTP), twice | Tables created from the column hints; the second run adds no snapshot or weather rows. Polaris and S3 are the parts this does not cover |
+| `uv sync --all-groups`, `uv lock` | Resolves; dlt 1.33.0, pyiceberg 0.12.0, dbt-core 1.12.8, dbt-trino 1.12.0, duckdb 2.0.1 (tests only) in one lock |
+| `uv run pytest` | About 160 tests pass: trip, counter and weather parsers on synthetic fixtures, city configuration, incremental logic, offline dlt extract and full local Iceberg loads with a fake HTTP transport, Polaris bootstrap against a mock, compose static checks, dbt SQL syntax, and the dbt models and tests run on DuckDB |
+| The dbt models and every dbt test in the project, on DuckDB over the fixtures | Pass (`tests/dbt_duckdb.py`: Jinja render, sqlglot Trino-to-DuckDB translation). Proves the SQL logic (joins, de-duplication, reconciliation, local time, seasons, zero-filling). It does not prove Trino's behaviour on the same SQL, nor Iceberg |
+| A real dlt load into a local Iceberg catalog (dlt's SQLite fallback, local disk, fake HTTP), twice | Tables created from the column hints (station status, trips, cycle counts, weather); the second run adds no rows. Polaris and S3 are the parts this does not cover |
 | `uv run ruff check`, `ruff format --check` | Clean |
 | `dbt deps` and `dbt parse` | Succeed without any warehouse connection |
-| `sqlglot` parse of every dbt model rendered to Trino SQL | Passes (syntax only, not semantics or types) |
-| Light HTTP probes of every data API | See `docs/data-sources.md`. Docker Hub tag metadata (not images) was read to confirm arm64 manifests |
-| GitHub Actions | Green on commit 31796aa: lint, format check, `dbt parse`, tests, `docker compose config` with all profiles, and builds of the ingest, dbt and Superset images (so the Dockerfiles, the `dbt deps` at build time and the Superset `uv pip install` of trino, psycopg2 and fastmcp work), plus `lakehouse validate-config` inside the ingest image. CI never starts the stack |
+| `sqlglot` parse of every dbt model rendered to Trino SQL | Passes (syntax only) |
+| HTTP probes (HEAD, listings, first rows) of every trip, counter and station URL in `cities/*.yaml` | All answer 200 with the sizes in `docs/data-sources.md`. Nothing larger than the GBFS lists and a counter header was downloaded |
+| GitHub Actions on the PR | See the PR; CI never starts the stack |
 
 ## What has NOT been run
 
-Everything that needs a running service:
+Everything that needs a running service or the real data:
 
 - `compose up` of any service; the RustFS, Polaris, Trino, Superset and Postgres containers.
 - The Polaris catalog creation, the grant, and credential vending against RustFS.
-- dlt actually writing Iceberg tables through the Polaris REST catalog (only the config resolution
-  and the extract step were tested offline).
-- Trino reading and writing Iceberg through Polaris; the file-based access control rules.
-- Any dbt model, test or `dbt source freshness` against Trino (only parse and SQL syntax).
+- dlt actually writing Iceberg tables through the Polaris REST catalog (only the config resolution,
+  the extract step and a local Iceberg load were tested offline).
+- **The real trip files.** No real Toronto, Oslo or Buenos Aires file was parsed end to end. The
+  parsers are written from the headers and first rows seen in the research probes, so a column or
+  date format that only appears later in a file (or in 2024) is not covered. The first real load
+  is the test of the parsers, and `stats["skipped"]` in the log says how many rows they could not
+  read. Zip download to disk, the 200 MB memory behaviour and load time of a 7.8-million-row year are
+  unmeasured.
+- The real Dublin cycle-counter files for 2024 and 2025 (only the 2026 header layout was seen).
+- Trino reading and writing Iceberg through Polaris; the file-based access control rules; any dbt
+  model or test against Trino (the DuckDB run is a substitute for the logic, not for the dialect).
 - The Superset image build locally, `superset-init`, the bootstrap script, the MCP server.
 - The Dublin history download (80 MB per month), memory use of a month load, the scheduler loop.
 - The MCP clients (`mcp-trino`, `dbt-mcp`, Superset MCP) against the stack.
-- Memory limits: sized from experience, not measured.
+- Memory limits: sized from experience, not measured. Trips add the largest tables (about 25
+  million raw rows for 2024 and 2025 across three cities, plus Dublin's 24 million snapshots).
 
 ## Decisions settled in this pass
 
@@ -46,18 +55,26 @@ separate loader is built. The catalog section is injected programmatically
 PyIceberg. The bucket URL is set to the catalog's base location so table locations sit inside
 the namespace directory Polaris assigns.
 
-**Met Eireann history.** `https://cli.fusio.net/cli/climate_data/webdata/hly532.zip` timed out
-again on 2026-12-12 (one request, 150 s limit, connect failed after about 134 s). It is not
-practical, and no parser was written for a file whose layout was never seen. The alternatives found:
-the observations API answers `today` and `yesterday` (about 48 hours), so Dublin weather is
-accumulated by polling at least daily, and Open-Meteo's archive (reanalysis, CC BY 4.0) backfills
-history. Trade-off: the backfill is a model grid cell, not a station, and lags by a few days.
-`weather_source_priority` makes Met Eireann win wherever both exist. If the hly file becomes
-reachable, add a parser and give it priority 1.
+**Four cities, one weather source, 2024 to 2025.** The owner approved the redesign in
+`docs/research/trip-data.md`: Toronto, Oslo and Buenos Aires from measured trips, Dublin estimated
+from availability plus the city's cycle counters, Open-Meteo ERA5 for all of them. Vancouver,
+Calgary, Austin, Montreal and the systems without a licence stay out. The licence review is in the
+README: no licence blocks the design, and no raw trip file is committed.
 
-**Open-Meteo also fills Canadian precipitation.** ECCC `PRECIP_AMOUNT` was null for all of
-November 2026 at Toronto Intl A and Montreal Intl A (checked on the full month: 720 and 718 hourly
-rows, zero values). The ECCC text field `WEATHER_ENG_DESC` is kept as `condition`.
+**Trips are appended, not upserted.** See the README. A failed period can load twice, and
+`stg_trip` de-duplicates on `(city, source, trip_id)`. If a Toronto or Buenos Aires year must be
+reloaded on purpose, delete its rows from `bronze.trip` and remove its entry from the
+`completed_periods` state (or `dlt pipeline urban_mobility drop-pending-packages` and reset the
+state) first.
+
+**Oslo trip ids are synthetic.** The file has none. The id is a hash of start time, end time and
+both station ids, plus the count of identical trips seen before it in the same monthly file. It is
+stable as long as the file's row order is, and Oslo says its current month is updated daily, so the
+current month must not be loaded until it is final (the window ends in December 2025, so this does
+not matter for 2024 and 2025).
+
+**Weather is ERA5 everywhere, and precipitation is modelled.** ECCC and Met Eireann parsers,
+fixtures, the weather source priority seed and the `int_weather_hourly` merge are gone.
 
 ## Assumptions to verify, and what to do if they are wrong
 
@@ -75,13 +92,19 @@ rows, zero values). The ECCC text field `WEATHER_ENG_DESC` is kept as `condition
 | dlt's own state files (`_dlt_*`) sitting beside the Iceberg tables under `bronze/` are harmless to Polaris and Trino | design | Their location follows `bucket_url`, which also fixes table locations, so they cannot be moved; use the PyIceberg-loader fallback below |
 | Trino 484 accepts `fs.s3.enabled`, `iceberg.rest-catalog.http-headers`, file-based `rules.json` as written | `trino/etc` | Trino logs the offending property at start-up; the config follows the 484 docs |
 | Staging views work through the Polaris REST catalog | `dbt_project.yml` | Set `staging: +materialized: table` |
-| Trino SQL used in the models (`max_by ... filter`, `unnest(sequence())`, `date_add`, `at_timezone`, `with_timezone`) behaves as intended | `dbt/models` | Syntax parses; semantics are untested |
+| Trino SQL used in the models (`count_if`, `unnest(sequence())`, `date_add`, `date_diff`, `at_timezone`, `with_timezone`, `day_of_week`, window functions over a few million rows) behaves as intended | `dbt/models` | Syntax parses and the logic is tested on DuckDB; Trino behaviour is untested. Window functions over `bronze.trip` (de-duplication) are the heaviest step: watch memory and consider materialising `stg_trip` |
 | Superset 6.1.0: `superset mcp run`, `MCP_DEV_USERNAME`, `MCP_RBAC_ENABLED`, the `/mcp` path, the permission names in `MCP_PERMISSIONS` | `superset/` | Option names come from the 6.1.0 source (`superset/cli/mcp.py`, `mcp_service/mcp_config.py`) and the "Next" docs; the role bootstrap logs and skips unknown permissions, so inspect the role |
 | The base `apache/superset:6.1.0` image has `uv` and the venv at `/app/.venv` for the `uv pip install` in `docker/superset/Dockerfile` | Dockerfile | CI builds this image; read the error there |
+| Toronto trip times are local Eastern time, in one of the formats `YYYY-MM-DD HH:MM:SS` or `m/d/YYYY HH:MM` | `cities/toronto.yaml` `timestamp_tz`, `sources/trips.py` | Check `assert_trip_ends_after_it_starts` and `assert_trip_duration_matches_times`: a wrong zone shifts every start by hours and the duration test fails. Unparsed rows are counted as skipped in the log |
+| Toronto 2024 and 2025 zips hold monthly CSVs with the 2025 header (`Trip_Id`, `Start_Time`, ...) | `sources/trips.py` | The row mapper reads only those headers; a different spelling gives zero readable rows and the period is reported as failed and left pending |
+| Buenos Aires trip times are local (UTC-3, no daylight saving) and each zip holds CSVs with the header seen in the 2024 file | `cities/buenos_aires.yaml` | Same checks as Toronto |
+| Oslo trips: the December 2025 file layout holds for 2024 | `cities/oslo.yaml` | Same checks; Oslo has no duration column check beyond the generic test |
+| The 2024 and 2025 Dublin cycle-count CSVs have the same layout as the 2026 file seen (BOM, `dd/mm/yyyy HH:MM` local, wide) | `sources/counters.py` | The parser identifies a counter by its header; look at `SELECT DISTINCT site FROM stg_cycle_count` |
+| Station ids in trips equal the GBFS `station_id` | `assert_trip_stations_exist_in_live_feed` | Fails when more than 10 percent of the stations seen in a city's trips are missing from its live feed |
+| ERA5 at the chosen grid cell stands for the city | `cities/*.yaml` latitude, longitude | Open-Meteo snaps to the nearest 0.25 degree cell; compare against the cell it reports |
+| Open-Meteo's free tier is acceptable for a public portfolio repository with no advertising | README | Their terms say non-commercial use; I did not ask them about this project |
+| The live GBFS station lists (Toronto, Oslo, Buenos Aires) may be used for station metadata | README | None of the three states a licence in the feed; check the operators' terms |
 | Smart Dublin CSV `last_reported` is UTC | `cities/dublin.yaml` `timestamp_tz` | See step 7 below |
-| Met Eireann observation times are UTC and `windSpeed` is km/h | `cities/dublin.yaml` | Change `timestamp_tz` / `wind_speed_unit`; compare to the Open-Meteo wind for the same hours |
-| Met Eireann's licence for the observations API is CC BY 4.0 | README | The open data page says custom terms apply to some live data; confirm before publishing derived data |
-| Toronto GBFS and BIXI terms allow this use | README | Both feeds state no licence; check the operators' terms |
 
 If the direct dlt-to-Polaris path misbehaves, the fallback is the originally planned one: configure
 dlt's filesystem destination with `table_format` unset (Parquet in a `landing` bucket), then add a
@@ -105,16 +128,17 @@ Run on a machine with about 10 GB free. Use `COMPOSE="docker compose"` or the de
    `CREATE TABLE lakehouse.smoke.t AS SELECT 1 AS x;`, `SELECT * FROM lakehouse.smoke.t;`,
    `DROP TABLE lakehouse.smoke.t; DROP SCHEMA lakehouse.smoke;`. This proves Trino, Polaris
    and RustFS agree on credentials and endpoints.
-5. **First ingest, without the big file.**
-   `podman compose --profile jobs run --rm ingest ingest --cities dublin --parts station,status,weather`.
+5. **First ingest, without the big files.**
+   `podman compose --profile jobs run --rm ingest ingest --cities dublin --parts station,status,counters,weather`.
    Expect no `ERROR` lines. In Trino: `SELECT count(*) FROM lakehouse.bronze.station_status` (about
-   115 rows for Dublin), `.station`, `.weather_hourly` (about 48 rows from Met Eireann plus the
-   Open-Meteo backfill from 2026-01-01). In the RustFS console, confirm the table files are under
-   `warehouse/lakehouse/bronze/` and the `_dlt_*` folders exist.
-6. **Idempotent rerun.** Run step 5 again. Expect `station_status` count unchanged (cursors) and
-   `weather_hourly` unchanged in rowcount (upsert). Check the log line "0 new of N snapshots".
-7. **Dublin history and its timezone.** `make backfill` (one month, about 1 M rows; watch the ingest
-   container memory, limit 2 GB). Then check the daily shape:
+   115 rows for Dublin), `.station`, `.cycle_count_hourly` (a few hundred thousand rows for 2024 and
+   2025) and `.weather_hourly` (17 544 rows: 2 years of hours). In the RustFS console, confirm the
+   table files are under `warehouse/lakehouse/bronze/` and the `_dlt_*` folders exist.
+6. **Idempotent rerun.** Run step 5 again. Expect `station_status` count unchanged (cursors),
+   `cycle_count_hourly` unchanged (finished files are skipped) and `weather_hourly` unchanged in
+   rowcount (upsert; the last ten days are fetched again). Check the log line "0 new of N snapshots".
+7. **Dublin history and its timezone.** `make backfill` (three months, about 3 M rows; watch the
+   ingest container memory, limit 2 GB; repeat until 24 months are in). Then check the daily shape:
    ```sql
    SELECT hour(reported_at AT TIME ZONE 'Europe/Dublin') AS local_hour,
           sum(greatest(prev - bikes_available, 0)) AS taken
@@ -124,18 +148,29 @@ Run on a machine with about 10 GB free. Use `COMPOSE="docker compose"` or the de
    GROUP BY 1 ORDER BY 1;
    ```
    Commuter peaks should sit near 08:00 and 17:00 to 18:00 local on weekdays. If they sit an hour
-   earlier in summer, the CSV is local time: set `timestamp_tz: Europe/Dublin` and reload that month.
-8. **Toronto.** `make ingest CITIES=toronto`; check ECCC rows, that `precipitation_mm` comes only
-   from `open_meteo_archive` (`SELECT source, count(precipitation_mm) FROM bronze.weather_hourly GROUP BY 1`).
+   earlier in summer, the CSV is local time: set `timestamp_tz: Europe/Dublin` and reload those months.
+8. **Trip cities, one at a time, smallest first.** `make ingest CITIES=oslo` (about 230 MB for the
+   two years, two runs of twelve months), then `buenos_aires` and `toronto` (one year per run, two
+   runs each, 200 MB downloads to a temporary file; watch the ingest container's memory and `/tmp`).
+   Read the log line per period ("N trips, M unreadable rows skipped"): M should be a tiny share.
+   Then in Trino:
+   ```sql
+   SELECT city, year(started_at) AS y, count(*) AS trips, count(DISTINCT trip_id) AS ids
+   FROM lakehouse.bronze.trip GROUP BY 1, 2 ORDER BY 1, 2;
+   ```
+   Expect about 7 to 8 million Toronto trips a year, 1 million Oslo, 3.6 and 4.2 million Buenos Aires
+   (research estimates), `trips = ids` per city, and no 2023 or 2026 stray rows beyond a handful.
 9. **dbt.** `make transform`. Expect seeds, models and tests to run. Likely first-run problems:
    views through REST, the `drop` materialisation, and test thresholds. Then
-   `podman compose --profile jobs run --rm dbt source freshness` (warn or error is expected if only
-   history was loaded, since live data is old by then) and `make docs`.
+   `podman compose --profile jobs run --rm dbt source freshness` (warn or error is expected, since
+   live availability is old by then) and `make docs`. Check first that `assert_trip_*` pass, in
+   particular the station-id match against the live feeds and the hourly reconciliation, then
+   compare the first rows of `mart_usage_vs_weather` per city with the numbers in step 8.
 10. **Access control.** `trino --user bi_reader`: `SELECT * FROM lakehouse.marts.dim_city` works;
     `SELECT * FROM lakehouse.bronze.station_status` is denied; `CREATE TABLE lakehouse.marts.x (a int)`
     and `DROP TABLE lakehouse.marts.dim_city` are denied.
 11. **Superset.** `make up-bi`, then `make superset-bootstrap` after dbt. Log in at 8088 (admin /
-    admin), check the "Lakehouse (Trino, read-only)" database, the five marts as datasets, and the role
+    admin), check the "Lakehouse (Trino, read-only)" database, the seven marts as datasets, and the role
     `MCP Dashboard Builder`. Run a query in SQL Lab on `marts.mart_usage_vs_weather`.
 12. **MCP.** Copy `.mcp.json.example` to `.mcp.json`. Ask each of the example prompts in
     `docs/mcp.md`; confirm the Superset MCP server lists tools, that a chart is created as
@@ -153,3 +188,6 @@ Run on a machine with about 10 GB free. Use `COMPOSE="docker compose"` or the de
 3. Credential vending against RustFS (step 4).
 4. Superset's permission names and the MCP path (steps 11 and 12).
 5. Memory of the monthly Dublin load (step 7).
+6. The trip parsers against the real files (step 8): no real file has been parsed end to end.
+7. Memory and time of a yearly Toronto zip (about 7.8 million rows) and of the `stg_trip` window
+   function over all trips in Trino (step 9).

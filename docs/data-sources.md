@@ -1,21 +1,43 @@
 # Data sources, probes and licences
 
-Probed on 2026-12-11 and 2026-12-12 with a few plain HTTP requests each. Small samples are saved in
-`tests/fixtures/` and drive the parser tests. "Verified" means the endpoint answered with the shape
-described; it does not mean the licence text was reviewed by a lawyer.
+Probed on 2026-12-11 to 2026-12-13 with plain HTTP requests: headers, listings, byte ranges and
+first rows. The full trip files (about 1.3 GB) were **not** downloaded. Parsers are tested on
+synthetic files shaped like the real ones (`tests/fixtures/`). The research behind the choice of
+sources, with the cities that were rejected and why, is in
+[research/trip-data.md](research/trip-data.md); the licence review and the attribution each source
+requires are in the README. "Verified" means the endpoint answered with the shape described; it does
+not mean a lawyer reviewed the licence.
 
-| City | Data | Endpoint | Licence / terms found | Status |
+Common window for every city: 2024-01-01 to 2025-12-31.
+
+| City | Data | Endpoint | Licence | Status |
 |---|---|---|---|---|
-| Dublin | Dublinbikes live availability (GBFS 2.3, JCDecaux) | `https://api.cyclocity.fr/contracts/dublin/gbfs/gbfs.json`, then `v2/station_status.json`, `v2/station_information.json` | `system_information.license_url` points to the JCDecaux Open Licence (`developer.jcdecaux.com/files/Open-Licence-fr.pdf`) | Verified. The discovery document lists only the `fr` language block; the parser falls back to it. |
-| Dublin | Dublinbikes history, 5-minute station status, one CSV per month | CKAN `https://data.smartdublin.ie/api/3/action/package_show?id=dublinbikes-api` lists 74 resources, Jul 2018 to Jun 2026 (about 70 to 80 MB each) | `license_id: cc-by` on the dataset | Verified (listing and the first rows). Timezone of `last_reported` is not documented; see the limits. |
-| Dublin | Weather observations, last 48 hours | `https://prodapi.metweb.ie/observations/{station}/{yesterday\|today}` (`dublin` is Dublin Airport, `phoenix-park` also answers) | Met Eireann: most datasets CC BY 4.0, with a custom licence for some live data ([met.ie open data](https://www.met.ie/about-us/specialised-services/open-data)). The licence for this API is not stated on the endpoint. | Verified. Hourly rows with padded string values and `-` or `NA` for missing. Only about 48 hours are available, so history accumulates by polling. |
-| Dublin | Weather history, Met Eireann hourly station file | `https://cli.fusio.net/cli/climate_data/webdata/hly532.zip` | Same Met Eireann terms | Not usable. Connection timed out in two probes, the second with a 150 s limit and a single request (connect failed after about 134 s). No parser is shipped for it because its layout was never seen. |
-| Dublin | Weather history, fallback | Open-Meteo archive `https://archive-api.open-meteo.com/v1/archive` | CC BY 4.0, free for non-commercial use ([open-meteo.com/en/license](https://open-meteo.com/en/license)); the licence page was fetched but its text could not be extracted automatically, so the terms above are as Open-Meteo documents them elsewhere | Verified for the fields used. ERA5-based reanalysis on a grid, not a station reading, and it trails real time by a few days. |
-| Toronto | Bike Share Toronto live availability (GBFS) | Discovery `https://tor.publicbikesystem.net/ube/gbfs/v1/` lists `https://toronto.publicbikesystem.net/customer/ube/gbfs/v1/en/station_status` and `.../station_information` | The feed has no licence field. The ridership dataset on open.toronto.ca is under the Open Government Licence - Toronto; the live feed's terms are unconfirmed. | Verified. No `version` field; flags are 0/1. |
-| Toronto, Montreal | Hourly weather (ECCC) | `https://api.weather.gc.ca/collections/climate-hourly/items?CLIMATE_IDENTIFIER=6158731` (Toronto Intl A) and `7025251` (Montreal Intl A) | Environment and Climate Change Canada open data, Open Government Licence - Canada | Verified. `PRECIP_AMOUNT` was null for every hour of November 2026 at both stations, so precipitation is filled from Open-Meteo. The `datetime` filter applies to local date, so queries are widened by a day and trimmed on `UTC_DATE`. `WIND_DIRECTION` is in tens of degrees and pressure in kPa; both are converted. No snow field. |
-| Montreal | BIXI live availability (GBFS 2.2) | `https://gbfs.velobixi.com/gbfs/2-2/gbfs.json` (`gbfs.bixi.com` does not resolve) | `license_url` is empty. BIXI's terms and conditions apply; they were not reviewed. | Verified. Includes `num_ebikes_available`. Montreal is marked second wave and excluded from the default ingest. |
+| Toronto | Trips, one zip per year with monthly CSVs inside | `https://opendata.toronto.ca/toronto.parking.authority/bike-share-toronto-ridership-data/bikeshare-ridership-{year}.zip` (2024: 206 MB, 2025: 227 MB) | Open Government Licence - Toronto | URLs answer 200 with those sizes (HEAD). Columns, schema drift and quirks from the research probe; files not read in full. Times are local without an offset (assumed Eastern). |
+| Toronto | Station list (GBFS) | `https://tor.publicbikesystem.net/ube/gbfs/v1/` | The feed states none; unconfirmed | Verified. Station ids in trips match it. Used for station metadata only. |
+| Oslo | Trips, one CSV per month | `https://data.urbansharing.com/oslobysykkel.no/trips/v1/{year}/{month}.csv` (2024-01: 1.7 MB, 2025-12: 4.6 MB) | NLOD 2.0 | URLs answer 200. December 2025 was read in full in the research (24 317 trips). UTC with offset; no trip id, no user type. |
+| Oslo | Station list (GBFS 2.3) | `https://gbfs.urbansharing.com/oslobysykkel.no/gbfs.json` (language block `nb`) | NLOD 2.0 | Verified. 244 of the 246 station ids in December 2025 trips are in it. |
+| Buenos Aires | Trips, one zip per year | `https://cdn.buenosaires.gob.ar/datosabiertos/datasets/transporte-y-obras-publicas/bicicletas-publicas/recorridos-realizados-{year}.zip` (2024: 176 MB, 2025: 208 MB) | CC BY 2.5 AR | URLs answer 200. Header and first rows read from a partial download. Rider columns are never read. Updated once a year. |
+| Buenos Aires | Station list (GBFS) | `https://buenosaires.publicbikesystem.net/customer/gbfs/v2/gbfs.json` (language block `pt`) | Terms not reviewed for the live feed | Verified. Three trip station ids checked against it. |
+| Dublin | Availability history, 5-minute station status, one CSV per month | CKAN `https://data.smartdublin.ie/api/3/action/package_show?id=dublinbikes-api` lists 74 resources (July 2018 to June 2026, 70 to 80 MB each); this project loads 2024-01 to 2025-12 | CC BY | Verified (listing and first rows). Timezone of `last_reported` is not documented; see STATUS.md. |
+| Dublin | Live availability (GBFS 2.3, JCDecaux) | `https://api.cyclocity.fr/contracts/dublin/gbfs/gbfs.json` | JCDecaux Open Licence | Verified. The discovery document lists only the `fr` language block; the parser falls back to it. Polled only for Dublin. |
+| Dublin | Cycle counters, one wide CSV per year | `.../cycle-counts-1-jan-31-december-2024.csv` and `...2025.csv` on `data.smartdublin.ie` (766 KB and 758 KB) | CC BY | URLs answer 200. Header layout read from the 2026 file (26 counter columns, all parsed). Counts all cyclists, not bike share. Names change when a counter is replaced. |
+| All | Weather, hourly ERA5 reanalysis | `https://archive-api.open-meteo.com/v1/archive?models=era5&timezone=UTC&wind_speed_unit=kmh` | CC BY 4.0, free API for non-commercial use | Verified for the fields used. Reanalysis on a 0.25 degree grid: precipitation is modelled. Trails real time by about six days. |
 
-## What none of these feeds give you
+Grid points (an approximate centre of each station network, not an airport): Toronto
+43.66, -79.39; Oslo 59.92, 10.75; Dublin 53.35, -6.26; Buenos Aires -34.60, -58.42. Open-Meteo
+snaps each request to its ERA5 cell.
 
-All three bike feeds are availability snapshots, not trips. Usage is derived from drops in the
-number of bikes at a station and is a proxy. See "Limits" in the README.
+## What changed from the first version
+
+The first version used only availability snapshots for every city and national weather services
+(Met Eireann, ECCC). Both were dropped: availability snapshots are an estimate, and the weather
+services differed in units, gaps and licence (ECCC's precipitation was null for a whole month,
+Met Eireann's history file never answered). Montreal (BIXI has no licence and no station ids in its
+trip files), Vancouver, Calgary, Austin and the systems without a stated licence are out; see the
+research note.
+
+## What none of these sources give you
+
+Trips (Toronto, Oslo, Buenos Aires) have no weather, route or GPS track. Dublin has no trips at all:
+its usage is derived from drops in the number of bikes at a station and is an estimate. See "Limits"
+in the README.

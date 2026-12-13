@@ -179,7 +179,8 @@ def _generic_tests() -> list[tuple[str, str]]:
             found.append(
                 (
                     label,
-                    f"select * from {table} where {column} is not null and {column} not in ({values})",
+                    f"select * from {table} where {column} is not null "
+                    f"and {column} not in ({values})",
                 )
             )
         elif name == "relationships":
