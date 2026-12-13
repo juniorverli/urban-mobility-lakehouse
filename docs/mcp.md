@@ -23,20 +23,23 @@ user has no password, and access is decided by Trino's rules file.
 
 Questions (use `trino-readonly`, with `dbt` for context):
 
-- "How much does usage drop when it rains more than 5 mm per hour in Dublin compared with
-  Toronto?" The model should read `mart_usage_vs_weather`, filter `precipitation_mm > 5` and
-  `precipitation_category <> 'unknown'`, and compare `usage_index` per city.
+- "How much does usage drop when it rains more than 2.5 mm per hour in Oslo compared with
+  Toronto?" The model should read `mart_usage_vs_weather`, filter `precipitation_mm > 2.5` and
+  `precipitation_category <> 'unknown'`, and compare `usage_index` per city. It should say that
+  precipitation is modelled (ERA5) and that Dublin's usage is an estimate (`measurement`).
 - "Which weekday morning hours are most sensitive to rain in each city?"
-- "Is the temperature effect on usage different in Toronto and Dublin below 5 degrees?"
+- "Is the temperature effect on usage different in Toronto and Oslo below 5 degrees?"
+- "Compare summer in Buenos Aires with summer in Toronto." (`season` is flipped for the southern
+  hemisphere; comparing calendar months across hemispheres is wrong.)
 - "How many hours of data do we have per city, and how many have unknown precipitation?" (a data
   quality question; do this before trusting any comparison.)
-- "What does `bikes_taken` mean and what are its limits?" (answered from dbt model descriptions.)
+- "What does `trips_started` mean for Dublin, and how is it different from Toronto?" (answered from dbt model descriptions.)
 
 Dashboards (use `superset`):
 
 - "Build a dashboard of usage by city and weather: a line chart of daily average
-  `bikes_taken_per_station` per city, a bar chart of `usage_index` by `precipitation_category` per
-  city, and a heatmap of `usage_index` by `local_hour` and `temperature_band` for Dublin."
+  `trips_per_station` per city, a bar chart of `usage_index` by `precipitation_category` per
+  city, and a heatmap of `usage_index` by `local_hour` and `temperature_band` for Oslo."
 - "Add a filter for city and a date range to that dashboard."
 
 ## Guardrails, and where each one is enforced
