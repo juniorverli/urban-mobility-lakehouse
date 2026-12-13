@@ -1,0 +1,3 @@
+Trip Id,Trip  Duration,Start Station Id,Start Time,Start Station Name,End Station Id,End Time,End Station Name,Bike Id,User Type
+800000001,540,7001,01/01/2022 00:02,Example St / First Ave,7002,01/01/2022 00:11,Sample Park (North),4001,Annual Member
+800000002,1260,7003,12/31/2022 23:50,Demo Plaza,7001,01/01/2023 00:11,Example St / First Ave,4002,Casual Member

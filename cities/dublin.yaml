@@ -1,0 +1,48 @@
+# Dublin: there are no public Dublinbikes trips, so usage is ESTIMATED from 5-minute station
+# availability (Smart Dublin monthly CSVs plus the live GBFS feed). Dublin City Council's hourly
+# cycle counters add a measured series, but they count every cyclist, not bike-share users.
+# Weather is ERA5 from Open-Meteo.
+city: dublin
+name: Dublin
+country: IE
+timezone: Europe/Dublin
+hemisphere: north
+wave: 1
+bike_share:
+  - type: gbfs
+    source: dublinbikes_gbfs
+    discovery_url: https://api.cyclocity.fr/contracts/dublin/gbfs/gbfs.json
+    language: en
+    poll_status: true
+    license: JCDecaux Open Licence
+    license_url: https://developer.jcdecaux.com/files/Open-Licence-fr.pdf
+  - type: smartdublin_csv
+    source: smartdublin_history
+    ckan_package_url: https://data.smartdublin.ie/api/3/action/package_show?id=dublinbikes-api
+    # Whether the CSV timestamps are UTC or local time is unverified; see STATUS.md.
+    timestamp_tz: UTC
+    start_month: "2024-01"
+    end_month: "2025-12"
+    max_months_per_run: 3
+    license: CC BY (Smart Dublin dataset dublinbikes-api)
+    attribution: Contains data from Smart Dublin (dublinbikes-api), licensed CC BY.
+counters:
+  - type: cycle_counts_csv
+    source: dcc_cycle_counts
+    timestamp_tz: Europe/Dublin
+    files:
+      - period: "2024"
+        url: https://data.smartdublin.ie/dataset/d26ce6c0-2e1c-4b72-8fbd-cb9f9cbbc118/resource/770a192c-12df-4620-b642-b895164dd6e5/download/cycle-counts-1-jan-31-december-2024.csv
+      - period: "2025"
+        url: https://data.smartdublin.ie/dataset/d26ce6c0-2e1c-4b72-8fbd-cb9f9cbbc118/resource/100e5f62-864b-457e-9fc3-e96dfcd78775/download/cycle-counts-1-jan-31-december-2025.csv
+    license: CC BY (Smart Dublin dataset Cycle Counts DCC)
+    attribution: Contains data from Dublin City Council and Smart Dublin (Cycle Counts DCC), licensed CC BY.
+weather:
+  - type: open_meteo
+    source: open_meteo_era5
+    latitude: 53.35
+    longitude: -6.26
+    start_date: 2024-01-01
+    end_date: 2025-12-31
+    license: CC BY 4.0 (Open-Meteo, ERA5)
+    attribution: Weather data by Open-Meteo.com (https://open-meteo.com/), contains modified Copernicus ERA5 data, CC BY 4.0

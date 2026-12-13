@@ -1,0 +1,56 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      Iceberg tables written by the dlt pipeline into the Polaris catalog. One row model for every
+      city; `source` records the feed each row came from.
+    database: lakehouse
+    schema: bronze
+    tables:
+      - name: station
+        description: Station metadata, one row per city, source and station (upserted).
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: station_id
+            data_tests: [not_null]
+      - name: station_status
+        description: >
+          Availability snapshots. Live GBFS rows are appended only when a station's own
+          last_reported time advances; history rows come from monthly files at a 5 minute cadence.
+        loaded_at_field: reported_at
+        config:
+          freshness:
+            warn_after: {count: 1, period: day}
+            error_after: {count: 3, period: day}
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: reported_at
+            data_tests: [not_null]
+      - name: trip
+        description: >
+          Completed trips from the published trip files (Toronto, Oslo, Buenos Aires), one row per
+          trip, UTC timestamps, no rider identifiers. Appended once per finished file period.
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: trip_id
+            data_tests: [not_null]
+          - name: started_at
+            data_tests: [not_null]
+      - name: cycle_count_hourly
+        description: >
+          Hourly cyclist counts per Dublin City Council counter column (long format, one row per
+          column and hour). Counts all cyclists, not bike-share users.
+        columns:
+          - name: observed_at
+            data_tests: [not_null]
+      - name: weather_hourly
+        description: Hourly ERA5 reanalysis from Open-Meteo per city (upserted).
+        columns:
+          - name: city
+            data_tests: [not_null]
+          - name: observed_at
+            data_tests: [not_null]

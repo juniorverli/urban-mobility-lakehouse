@@ -1,0 +1,5 @@
+city,city_name,country,timezone,hemisphere,wave,measurement
+buenos_aires,Buenos Aires,AR,America/Argentina/Buenos_Aires,south,1,trips
+dublin,Dublin,IE,Europe/Dublin,north,1,estimated_from_availability
+oslo,Oslo,NO,Europe/Oslo,north,1,trips
+toronto,Toronto,CA,America/Toronto,north,1,trips

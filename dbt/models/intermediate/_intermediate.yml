@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: int_station_status_deduped
+    description: One snapshot per city, station and reported time; history preferred over live per station-day.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, station_id, reported_at_utc]
+    columns:
+      - name: snapshot_kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [live, history]
+
+  - name: int_station_usage
+    description: >
+      Snapshot-to-snapshot availability change per station, split into bikes taken and returned
+      with the rebalancing, gap and in-service rules applied.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, station_id, reported_at_utc]
+    columns:
+      - name: bikes_taken
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+
+  - name: int_station_activity_hourly
+    description: Estimated station usage (from availability) per UTC hour for hours that have snapshots.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, station_id, hour_utc]
+
+  - name: int_trip_hourly
+    description: >
+      Measured trips per station and UTC hour (starts at the start station, ends at the end
+      station), for hours with at least one start or end.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, station_id, hour_utc]
+    columns:
+      - name: trips_started
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+
+  - name: int_station_bounds
+    description: >
+      First and last activity (snapshot, trip start or trip end) per station, with the latest
+      metadata from the live feed, falling back to the trip files for stations no longer in it.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, station_id]
+
+  - name: int_covered_city_days
+    description: >
+      City-days with enough snapshots or trips to be analysed and enough weather hours. Weather only
+      exists for the analysis window, so this is also where the window is applied.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, covered_date]

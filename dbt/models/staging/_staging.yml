@@ -1,0 +1,134 @@
+version: 2
+
+models:
+  - name: stg_station
+    description: Station metadata with typed columns and UTC timestamps.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source, station_id]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('city')
+                field: city
+      - name: station_id
+        data_tests: [not_null]
+      - name: capacity
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 200
+                inclusive: true
+
+  - name: stg_station_status
+    description: >
+      Availability snapshots. May contain the same station and time from more than one source;
+      de-duplication happens in `int_station_status_deduped`.
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('city')
+                field: city
+      - name: reported_at_utc
+        data_tests: [not_null]
+      - name: snapshot_kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [live, history]
+      - name: bikes_available
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 500
+                inclusive: true
+
+  - name: stg_trip
+    description: >
+      One row per trip with naive UTC timestamps, de-duplicated on (city, source, trip_id).
+      Station ids are text and match the GBFS station ids (Oslo: 244 of 246 ids in December 2025).
+      Oslo's trip_id is synthesised at ingest (it has none); Oslo has no user_type; Toronto has no
+      coordinates.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source, trip_id]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('city')
+                field: city
+      - name: trip_id
+        data_tests: [not_null]
+      - name: started_at_utc
+        data_tests: [not_null]
+      - name: duration_s
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 604800
+                inclusive: true
+      - name: user_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [member, casual]
+                quote: true
+
+  - name: stg_cycle_count
+    description: >
+      Hourly cyclist counts per counter column with UTC hours. `direction` is null for a site
+      total. Unique per counter column and hour.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source, counter_name, hour_utc]
+    columns:
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: cyclists
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 20000
+                inclusive: true
+
+  - name: stg_weather_hourly
+    description: >
+      Hourly ERA5 reanalysis rows with UTC timestamps, one per city, source, grid point and hour.
+      Precipitation is modelled, not measured.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source, weather_station_id, observed_at_utc]
+    columns:
+      - name: observed_at_utc
+        data_tests: [not_null]
+      - name: temperature_c
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -60
+                max_value: 55
+                inclusive: true
+      - name: precipitation_mm
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 200
+                inclusive: true

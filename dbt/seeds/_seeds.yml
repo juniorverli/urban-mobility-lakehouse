@@ -1,0 +1,34 @@
+version: 2
+
+seeds:
+  - name: city
+    description: >
+      City reference data. Mirrors cities/*.yaml (a unit test keeps the two in step). `measurement`
+      says whether usage is counted from trip files (`trips`) or estimated from station
+      availability (`estimated_from_availability`); `hemisphere` drives the season columns.
+    config:
+      column_types:
+        city: varchar
+        city_name: varchar
+        country: varchar
+        timezone: varchar
+        hemisphere: varchar
+        wave: integer
+        measurement: varchar
+    columns:
+      - name: city
+        data_tests: [not_null, unique]
+      - name: timezone
+        data_tests: [not_null]
+      - name: hemisphere
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [north, south]
+      - name: measurement
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [trips, estimated_from_availability]

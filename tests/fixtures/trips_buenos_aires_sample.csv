@@ -1,0 +1,4 @@
+﻿id_recorrido,duracion_recorrido,fecha_origen_recorrido,id_estacion_origen,nombre_estacion_origen,direccion_estacion_origen,long_estacion_origen,lat_estacion_origen,fecha_destino_recorrido,id_estacion_destino,nombre_estacion_destino,direccion_estacion_destino,long_estacion_destino,lat_estacion_destino,id_usuario,modelo_bicicleta,genero
+70000001,568,2024-01-23 18:36:00,513,308 - EJEMPLO UNO,Av. Ejemplo 100,-58.490739000000005,-34.5971297,2024-01-23 18:45:28,498,055 - DEMO,Calle Demo 200,-58.49495850000001,-34.5865976,111111.0,FIT,MALE
+70000002,0,2024-01-23 20:06:22,467,328 - PRUEBA DOS,Calle Prueba 300,-58.3958925,-34.6055135,2024-01-23 20:06:22,467,328 - PRUEBA DOS,Calle Prueba 300,-58.3958925,-34.6055135,222222.0,ICONIC,FEMALE
+70000003,1355,2024-01-23 22:41:20,460,133 - MUESTRA,Muestra 400,-58.51193000000001,-34.6075,,,,,,,333333.0,FIT,

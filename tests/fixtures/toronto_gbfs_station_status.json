@@ -1,0 +1,62 @@
+{
+ "last_updated": 1797016110,
+ "ttl": 5,
+ "data": {
+  "stations": [
+   {
+    "station_id": "7000",
+    "num_bikes_available": 1,
+    "num_bikes_disabled": 4,
+    "is_charging_station": false,
+    "status": "IN_SERVICE",
+    "traffic": null,
+    "num_bikes_available_types": {
+     "mechanical": 1,
+     "ebike": 0
+    },
+    "num_docks_available": 42,
+    "num_docks_disabled": 0,
+    "last_reported": 1797016085,
+    "is_installed": 1,
+    "is_renting": 1,
+    "is_returning": 1
+   },
+   {
+    "station_id": "7001",
+    "num_bikes_available": 3,
+    "num_bikes_disabled": 4,
+    "is_charging_station": true,
+    "status": "IN_SERVICE",
+    "traffic": null,
+    "num_bikes_available_types": {
+     "mechanical": 3,
+     "ebike": 0
+    },
+    "num_docks_available": 16,
+    "num_docks_disabled": 0,
+    "last_reported": 1797015996,
+    "is_installed": 1,
+    "is_renting": 1,
+    "is_returning": 1
+   },
+   {
+    "station_id": "7002",
+    "num_bikes_available": 1,
+    "num_bikes_disabled": 1,
+    "is_charging_station": false,
+    "status": "IN_SERVICE",
+    "traffic": null,
+    "num_bikes_available_types": {
+     "mechanical": 1,
+     "ebike": 0
+    },
+    "num_docks_available": 17,
+    "num_docks_disabled": 0,
+    "last_reported": 1797016009,
+    "is_installed": 1,
+    "is_renting": 1,
+    "is_returning": 1
+   }
+  ]
+ }
+}

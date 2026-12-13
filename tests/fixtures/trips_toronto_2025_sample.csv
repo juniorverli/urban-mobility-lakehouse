@@ -1,0 +1,7 @@
+Trip_Id,Trip_Duration,Start_Station_Id,Start_Time,Start_Station_Name,End_Station_Id,End_Time,End_Station_Name,Bike_Id,User_Type,Bike_Model
+900000001,612,7001,2025-03-14 08:05:10,Example St / First Ave,7002.0,2025-03-14 08:15:22,Sample Park (North),5001,Member,ICONIC
+900000002,1480,7002,2025-03-14 17:40:00,Sample Park (North),7003.0,2025-03-14 18:04:40,Demo Plaza,5002,Casual,EFIT
+900000003,95,7003,2025-03-15 00:02:30,Demo Plaza,,2025-03-15 00:04:05,,5003,Casual,ICONIC
+900000004,300,7001,2025-03-09 02:30:00,Example St / First Ave,7002.0,2025-03-09 02:35:00,Sample Park (North),5004,Member,ICONIC
+,120,7001,2025-03-15 09:00:00,Example St / First Ave,7002.0,2025-03-15 09:02:00,Sample Park (North),5005,Member,ICONIC
+900000006,60,7001,not a time,Example St / First Ave,7002.0,2025-03-15 09:02:00,Sample Park (North),5006,Member,ICONIC

@@ -1,0 +1,222 @@
+version: 2
+
+models:
+  - name: dim_city
+    description: >
+      One row per configured city, with its timezone, hemisphere and how usage is measured
+      (`trips`, or `estimated_from_availability` for Dublin).
+    columns:
+      - name: city
+        data_tests: [not_null, unique]
+      - name: timezone
+        data_tests: [not_null]
+
+  - name: dim_station
+    description: >
+      One row per station seen in status data or trip files, with the latest known metadata (live
+      feed first, trip files as fallback). Retired stations may lack capacity, and Toronto stations
+      that left the feed have no coordinates.
+    columns:
+      - name: station_key
+        description: city || '-' || station_id
+        data_tests: [not_null, unique]
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: lat
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -90
+                max_value: 90
+                inclusive: true
+
+  - name: fct_station_activity_hourly
+    description: >
+      Usage per station and UTC hour. `trips_started` and `trips_ended` are measured trip counts
+      where `measurement` is 'trips' and an availability-based ESTIMATE where it is
+      'estimated_from_availability' (Dublin): a drop in bikes at a station counts as a start, a rise
+      as an end, and rides inside one snapshot interval net out. Never plot the two as the same
+      thing without the measurement column.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [station_key, hour_utc]
+    columns:
+      - name: station_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_station')
+                field: station_key
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: measurement
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [trips, estimated_from_availability]
+      - name: trips_started
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+      - name: trips_ended
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+
+  - name: fct_cycle_count_hourly
+    description: >
+      Measured cyclists per Dublin City Council counter site and UTC hour (site totals only). All
+      cyclists on the route, not bike-share users. Hours a counter did not report are absent.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, source, site, hour_utc]
+    columns:
+      - name: site
+        data_tests: [not_null]
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: cyclists
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+
+  - name: fct_weather_hourly
+    description: >
+      ERA5 weather per city and UTC hour, with local time, the hemisphere-aware meteorological season
+      and weather bands. Precipitation is modelled on a 0.25 degree grid, not gauged.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, hour_utc]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: hour_utc
+        data_tests: [not_null]
+      - name: local_hour
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 23
+                inclusive: true
+      - name: season
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [winter, spring, summer, autumn]
+      - name: precipitation_category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, none, light, moderate, heavy]
+      - name: temperature_band
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, freezing, cold, mild, warm, hot]
+      - name: wind_band
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, calm, breezy, windy]
+
+  - name: mart_usage_vs_weather
+    description: >
+      Hourly usage next to ERA5 weather, per city, built for the question "how does weather change
+      bike-share usage, and does it differ between cities". `measurement` says whether usage is
+      counted (trips) or estimated (Dublin). Precipitation is modelled. Filter out
+      precipitation_category 'unknown' and compare like with like: seasons are reversed in Buenos
+      Aires, so compare `season`, not calendar month, across hemispheres.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, hour_utc]
+    columns:
+      - name: city
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_city')
+                field: city
+      - name: measurement
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [trips, estimated_from_availability]
+      - name: season
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [winter, spring, summer, autumn]
+      - name: precipitation_category
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [unknown, none, light, moderate, heavy]
+      - name: trips_started
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+      - name: trips_per_station
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: true
+      - name: usage_index
+        description: Usage relative to the same city's dry-hour average at the same local hour, weekday type and month.
+
+  - name: mart_dublin_proxy_vs_counters
+    description: >
+      Dublin's ESTIMATED bike-share usage next to the measured hourly cyclist count of the Dublin
+      City Council counters, to check the proxy. The counters measure all cyclists on a few routes,
+      not Dublinbikes, so use the correlation and not the level.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city, hour_utc]
+    columns:
+      - name: counters_reporting
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+                inclusive: true

@@ -1,0 +1,290 @@
+# Urban mobility lakehouse: RustFS + Apache Polaris + Trino (+ Superset, Python jobs).
+#
+# LOCAL DEVELOPMENT ONLY. Every credential below is a public demo default for a stack that binds
+# to 127.0.0.1. Override through .env (see .env.example). Do not expose these ports.
+#
+# Profiles
+#   (default)  rustfs, postgres, polaris-bootstrap, polaris, lakehouse-init, trino
+#   bi         superset-init, superset, superset-mcp
+#   jobs       ingest, dbt   (one-shot: `compose run --rm ingest ingest`, `compose run --rm dbt build`)
+#   schedule   scheduler     (polls the feeds in a loop)
+#
+# Memory limits are sized for a 16 GB laptop: roughly 7 GB for the default services, +2.5 GB for
+# the bi profile, +1.5 GB while a job runs. Lower `mem_limit` of trino if you are short.
+#
+# Image tags are pinned to versions that publish linux/arm64 builds (checked on Docker Hub).
+
+name: urban-mobility-lakehouse
+
+x-s3-env: &s3-env
+  S3_ENDPOINT: http://rustfs:9000
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin} # LOCAL ONLY
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin} # LOCAL ONLY
+  S3_REGION: us-east-1
+  WAREHOUSE_BUCKET: warehouse
+
+x-polaris-env: &polaris-env
+  POLARIS_URI: http://polaris:8181/api/catalog
+  POLARIS_MANAGEMENT_URI: http://polaris:8181/api/management/v1
+  POLARIS_REALM: POLARIS
+  POLARIS_CLIENT_ID: ${POLARIS_CLIENT_ID:-root} # LOCAL ONLY
+  POLARIS_CLIENT_SECRET: ${POLARIS_CLIENT_SECRET:-s3cr3t} # LOCAL ONLY
+  POLARIS_CATALOG: lakehouse
+
+x-polaris-db: &polaris-db
+  POLARIS_PERSISTENCE_TYPE: relational-jdbc
+  POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+  QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/POLARIS
+  QUARKUS_DATASOURCE_USERNAME: postgres
+  QUARKUS_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres} # LOCAL ONLY
+
+x-ingest-build: &ingest-build
+  build:
+    context: .
+    target: ingest
+  image: urban-mobility-lakehouse/ingest:local
+
+x-superset: &superset
+  build:
+    context: docker/superset
+  image: urban-mobility-lakehouse/superset:6.1.0-local
+  environment: &superset-env
+    SUPERSET_CONFIG_PATH: /app/superset_config.py
+    SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-local-only-change-me-0123456789abcdef0123456789abcdef}
+    SUPERSET_DATABASE_URI: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/superset
+    SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin} # LOCAL ONLY
+    SUPERSET_PUBLIC_URL: http://localhost:8088
+    MCP_SUPERSET_USER: mcp_agent
+    MCP_SUPERSET_PASSWORD: ${MCP_SUPERSET_PASSWORD:-mcp-local-only} # LOCAL ONLY
+    TRINO_BI_URI: trino://bi_reader@trino:8080/lakehouse
+  volumes:
+    - ./superset/superset_config.py:/app/superset_config.py:ro
+    - ./superset/bootstrap_superset.py:/app/bootstrap/bootstrap_superset.py:ro
+
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin} # LOCAL ONLY
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin} # LOCAL ONLY
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    ports:
+      - "127.0.0.1:9000:9000" # S3 API
+      - "127.0.0.1:9001:9001" # console
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      # Same check as the Apache Polaris RustFS guide.
+      test: ["CMD-SHELL", "curl --fail http://127.0.0.1:9000/health && curl --fail http://127.0.0.1:9001/rustfs/console/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    mem_limit: 1g
+
+  postgres:
+    image: postgres:17.6
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres} # LOCAL ONLY
+      POSTGRES_DB: POLARIS
+      POSTGRES_INITDB_ARGS: "--encoding UTF8 --data-checksums"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d POLARIS"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  polaris-bootstrap:
+    # Idempotent per the Polaris admin tool docs: re-running does not fail on a bootstrapped realm.
+    image: apache/polaris-admin-tool:1.9.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *polaris-db
+    command:
+      - bootstrap
+      - --realm=POLARIS
+      - --credential=POLARIS,${POLARIS_CLIENT_ID:-root},${POLARIS_CLIENT_SECRET:-s3cr3t}
+    restart: "no"
+    mem_limit: 512m
+
+  polaris:
+    image: apache/polaris:1.9.1
+    depends_on:
+      rustfs:
+        condition: service_healthy
+      polaris-bootstrap:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8181:8181"
+    environment:
+      <<: *polaris-db
+      POLARIS_REALM_CONTEXT_REALMS: POLARIS
+      QUARKUS_OTEL_SDK_DISABLED: "true"
+      # Polaris reaches RustFS with these when it writes table metadata (no STS role is configured).
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-rustfsadmin} # LOCAL ONLY
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-rustfsadmin} # LOCAL ONLY
+      # Do not let local-development warnings mark the readiness probe as down.
+      POLARIS_READINESS_IGNORE_SEVERE_ISSUES: "true"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8182/q/health"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    mem_limit: 1280m
+
+  lakehouse-init:
+    # Creates the warehouse bucket and the Polaris catalog (mirrors the guide's setup steps).
+    <<: *ingest-build
+    command: ["bootstrap"]
+    depends_on:
+      rustfs:
+        condition: service_healthy
+      polaris:
+        condition: service_healthy
+    environment:
+      <<: [*s3-env, *polaris-env]
+    restart: "no"
+    mem_limit: 512m
+
+  trino:
+    image: trinodb/trino:484
+    depends_on:
+      lakehouse-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      POLARIS_CLIENT_ID: ${POLARIS_CLIENT_ID:-root} # LOCAL ONLY
+      POLARIS_CLIENT_SECRET: ${POLARIS_CLIENT_SECRET:-s3cr3t} # LOCAL ONLY
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin} # LOCAL ONLY
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin} # LOCAL ONLY
+    volumes:
+      - ./trino/etc/catalog/lakehouse.properties:/etc/trino/catalog/lakehouse.properties:ro
+      - ./trino/etc/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./trino/etc/rules.json:/etc/trino/rules.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+    # The image's JVM heap is 80 percent of the container limit (MaxRAMPercentage=80).
+    mem_limit: 3g
+
+  superset-init:
+    <<: *superset
+    profiles: [bi]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trino:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        superset db upgrade
+        && (superset fab create-admin --username admin --firstname Local --lastname Admin
+        --email admin@example.invalid --password "$$SUPERSET_ADMIN_PASSWORD" || true)
+        && superset init
+        && python /app/bootstrap/bootstrap_superset.py
+    restart: "no"
+    mem_limit: 1536m
+
+  superset:
+    <<: *superset
+    profiles: [bi]
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8088:8088"
+    environment:
+      <<: *superset-env
+      SERVER_WORKER_AMOUNT: "1"
+      SERVER_THREADS_AMOUNT: "8"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8088/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    mem_limit: 1536m
+
+  superset-mcp:
+    # Superset's built-in MCP server, as its own process sharing the Superset config.
+    <<: *superset
+    profiles: [bi]
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    command: ["superset", "mcp", "run", "--host", "0.0.0.0", "--port", "5008"]
+    ports:
+      - "127.0.0.1:5008:5008"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5008), 3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    mem_limit: 768m
+
+  ingest:
+    <<: *ingest-build
+    profiles: [jobs]
+    command: ["--help"]
+    depends_on:
+      lakehouse-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*s3-env, *polaris-env]
+    restart: "no"
+    mem_limit: 2g
+
+  dbt:
+    build:
+      context: .
+      target: dbt
+    image: urban-mobility-lakehouse/dbt:local
+    profiles: [jobs]
+    command: ["build"]
+    depends_on:
+      trino:
+        condition: service_healthy
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: dbt
+    volumes:
+      - ./dbt/target:/app/dbt/target
+    restart: "no"
+    mem_limit: 1g
+
+  scheduler:
+    # Polls the feeds forever: status every 5 minutes; stations, weather and history hourly.
+    <<: *ingest-build
+    profiles: [schedule]
+    command: ["ingest", "--loop-seconds", "300", "--slow-every", "12"]
+    depends_on:
+      lakehouse-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*s3-env, *polaris-env]
+    restart: unless-stopped
+    mem_limit: 2g
+
+volumes:
+  rustfs-data:
+  postgres-data:
