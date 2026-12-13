@@ -96,24 +96,60 @@ publishing images, so this project uses RustFS 1.0.7, the storage layer I standa
 
 ## Data sources and licences
 
-Full probe notes, with the endpoints and what was and was not verified, are in
-[docs/data-sources.md](docs/data-sources.md).
+The project uses four cities and one weather source, over one common window (2024-01-01 to
+2025-12-31, the two years that are complete in every city). Probe notes are in
+[docs/data-sources.md](docs/data-sources.md); the reasoning is in
+[docs/research/trip-data.md](docs/research/trip-data.md).
 
-| City | Bike share | Weather | Licence or terms |
+| City | Role | Usage data | Measured? | Weather |
+|---|---|---|---|---|
+| Toronto | cold, snowy | Bike Share Toronto ridership, yearly zip of monthly CSVs | trips | Open-Meteo ERA5 |
+| Oslo | cold, wet | Oslo Bysykkel monthly trip CSVs | trips | Open-Meteo ERA5 |
+| Dublin | mild, rainy | Dublinbikes 5-minute availability (Smart Dublin), plus Dublin City Council cycle counters | **estimated** from availability; counters measure all cyclists, not bike share | Open-Meteo ERA5 |
+| Buenos Aires | warm, sunny, southern hemisphere | Ecobici trips, one zip per year | trips | Open-Meteo ERA5 |
+
+Vancouver, Calgary, Austin, Montreal and every system without a licence that allows this use stay
+out (see the research note).
+
+### Licence review, and what each source requires
+
+I read the full licence text or terms of each source before writing any ingestion code. The result
+is that **no licence blocks the design**. None of this is legal advice.
+
+| Source | Licence | Raw trips may be republished? | Attribution required (use this text) |
 |---|---|---|---|
-| Dublin | Dublinbikes GBFS 2.3 (JCDecaux) live; Smart Dublin monthly CSV history | Met Eireann observations (last 48 h, accumulated by polling); Open-Meteo archive for history | JCDecaux Open Licence; Smart Dublin dataset CC BY; Met Eireann CC BY 4.0 for most data (confirm for the live API); Open-Meteo CC BY 4.0 |
-| Toronto | Bike Share Toronto GBFS, live | ECCC `climate-hourly` (Toronto Intl A) plus Open-Meteo for precipitation | Live feed terms unconfirmed (the City of Toronto ridership dataset is Open Government Licence - Toronto); ECCC Open Government Licence - Canada |
-| Montreal (second wave) | BIXI GBFS 2.2, live | ECCC `climate-hourly` (Montreal Intl A) plus Open-Meteo | BIXI terms not reviewed (the feed has an empty `license_url`); as above |
+| Toronto trips (City of Toronto Open Data, publisher Toronto Parking Authority) | [Open Government Licence - Toronto](https://open.toronto.ca/open-data-licence/): copy, modify, publish, distribute, any lawful purpose | Yes, with attribution. Personal information and logos/trademarks are not covered by the licence; the trip rows are anonymous | "Contains information licensed under the Open Government Licence – Toronto." Link the licence where possible |
+| Oslo trips (Oslo Bysykkel, operated by UIP Bauer Media Outdoor Norge AS) | [NLOD 2.0](https://data.norge.no/nlod/en/2.0): any use, including commercial | Yes, with attribution | "Contains data under the Norwegian licence for Open Government data (NLOD) distributed by Oslo Bysykkel." Link the licence, link the source, and state that the data was changed (we aggregate it). Do not present the result as endorsed by the licensor or as unchanged data |
+| Buenos Aires Ecobici trips (Gobierno de la Ciudad de Buenos Aires, Secretaria de Transporte y Obras Publicas, dataset "Bicicletas Publicas") | [CC BY 2.5 AR](https://creativecommons.org/licenses/by/2.5/ar/) (Creative Commons Reconocimiento 2.5 Argentina), as stated in the dataset metadata and in the portal footer | Yes, with attribution; adaptations must say that the work was used | "Ecobici trips (Bicicletas Publicas), Gobierno de la Ciudad de Buenos Aires, Secretaria de Transporte y Obras Publicas, https://data.buenosaires.gob.ar/dataset/bicicletas-publicas, licensed CC BY 2.5 AR. Aggregated and joined to weather by this project." The licence also asks that the credit sits where comparable credits sit and is as prominent as them |
+| Dublinbikes availability and Dublin City Council cycle counters (Smart Dublin) | CC BY (dataset metadata) | Yes, with attribution | "Contains data from Smart Dublin and Dublin City Council (dublinbikes-api, Cycle Counts DCC), licensed CC BY." The live GBFS feed is JCDecaux's Open Licence and is used for station metadata only |
+| Weather (Open-Meteo, ERA5 reanalysis, `models=era5`) | [CC BY 4.0](https://open-meteo.com/en/licence) for the data; the free API is for non-commercial use | Derived data may be shared | "Weather data by [Open-Meteo.com](https://open-meteo.com/), contains modified Copernicus ERA5 data." A link to Open-Meteo must sit next to any displayed data. Fewer than 10 000 calls a day (this project makes a handful) |
+
+Two things I could not complete, said plainly:
+
+- The Buenos Aires portal's own terms page (`buenosaires.gob.ar/terminos-y-condiciones`) answered
+  HTTP 403 and serves its text only through JavaScript, so I could not read it directly. I read the
+  English version of the City's terms mirrored at `study.buenosaires.gob.ar`, the portal footer
+  licence statement and the dataset's CKAN metadata, which all point to CC BY 2.5 AR. **Check the
+  terms page by hand before publishing a dashboard.**
+- The Toronto OGL and the Oslo and Buenos Aires statements describe rights over the data. They
+  do not cover third-party content inside it (for example station names), and I did not research
+  that.
+
+**What this repository does with the data.** Raw trip files are **not committed**. The licences
+would allow it (all three require only attribution), but 1.3 GB of CSV does not belong in git. Tests
+use small synthetic files shaped like the real ones, including their quirks. The ingestion drops
+Buenos Aires `id_usuario` (a user id) and `genero` (gender) at the edge, before anything is written,
+because they describe riders and the project does not need them. Toronto `Bike_Id` and every
+other column are kept. A published dashboard or export must carry the five attribution lines above.
 
 Sources:
-[JCDecaux open data](https://developer.jcdecaux.com),
+[Bike Share Toronto ridership data](https://open.toronto.ca/dataset/bike-share-toronto-ridership-data/),
+[Oslo Bysykkel open data](https://oslobysykkel.no/en/open-data/historical),
+[Buenos Aires Bicicletas Publicas](https://data.buenosaires.gob.ar/dataset/bicicletas-publicas),
 [Smart Dublin dublinbikes dataset](https://data.smartdublin.ie/dataset/dublinbikes-api),
-[Met Eireann open data](https://www.met.ie/about-us/specialised-services/open-data),
-[ECCC GeoMet OGC API](https://api.weather.gc.ca),
-[Open-Meteo](https://open-meteo.com/en/license),
-[Bike Share Toronto on open.toronto.ca](https://open.toronto.ca/dataset/bike-share-toronto/),
-[BIXI open data](https://bixi.com/en/open-data).
-Attribution to Met Eireann, Open-Meteo, ECCC and Smart Dublin applies to any published output.
+[Cycle Counts DCC](https://data.smartdublin.ie/dataset/dublin-city-centre-cycle-counts),
+[JCDecaux open data](https://developer.jcdecaux.com),
+[Open-Meteo](https://open-meteo.com/en/licence).
 
 ## Quickstart
 
