@@ -1,4 +1,4 @@
--- Station activity per UTC hour, only for hours that have at least one snapshot. The fact table
+-- Estimated station activity (availability drops and rises) per UTC hour, only for hours that have at least one snapshot. The fact table
 -- adds the hours without snapshots (zero activity) on top of this.
 select
     city,

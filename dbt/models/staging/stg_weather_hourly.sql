@@ -9,7 +9,6 @@ select
     wind_direction_deg,
     snowfall_cm,
     humidity_pct,
-    pressure_hpa,
-    condition
+    pressure_hpa
 from {{ source('bronze', 'weather_hourly') }}
 where observed_at is not null

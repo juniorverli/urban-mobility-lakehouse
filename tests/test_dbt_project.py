@@ -16,11 +16,7 @@ from urban_mobility.cities import load_cities
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT = ROOT / "dbt"
-VARS = {
-    "max_snapshot_gap_minutes": 15,
-    "rebalancing_threshold": 10,
-    "min_snapshots_per_covered_day": 200,
-}
+VARS = yaml.safe_load((DBT / "dbt_project.yml").read_text())["vars"]
 
 
 def _render(path: Path) -> str:
@@ -40,6 +36,7 @@ def _render(path: Path) -> str:
         var=lambda name: VARS[name],
         to_utc=macros.to_utc,
         to_local=macros.to_local,
+        season=macros.season,
     )
 
 
@@ -65,7 +62,7 @@ def test_every_model_is_documented():
 
 
 def test_models_only_reference_known_models_and_sources():
-    names = {p.stem for p in (DBT / "models").rglob("*.sql")} | {"city", "weather_source_priority"}
+    names = {p.stem for p in (DBT / "models").rglob("*.sql")} | {"city"}
     for path in MODEL_FILES:
         for ref in re.findall(r"ref\('([^']+)'\)", path.read_text()):
             assert ref in names, f"{path.name} refs unknown model {ref}"
@@ -79,19 +76,28 @@ def test_city_seed_matches_city_yaml(cities_dir):
     for city, config in configs.items():
         assert seed[city]["timezone"] == config.timezone
         assert seed[city]["country"] == config.country
+        assert seed[city]["hemisphere"] == config.hemisphere
+        assert seed[city]["measurement"] == config.measurement
         assert int(seed[city]["wave"]) == config.wave
         assert seed[city]["city_name"] == config.name
 
 
-def test_weather_priority_seed_matches_city_yaml(cities_dir):
-    with (DBT / "seeds" / "weather_source_priority.csv").open() as handle:
-        seed = {(r["city"], r["source"]): int(r["priority"]) for r in csv.DictReader(handle)}
-    expected = {
-        (c.city, w.source): w.priority
-        for c in load_cities(cities_dir, max_wave=2)
-        for w in c.weather
-    }
-    assert seed == expected
+def test_retired_weather_priority_machinery_is_gone():
+    assert not (DBT / "seeds" / "weather_source_priority.csv").exists()
+    assert not (DBT / "models" / "intermediate" / "int_weather_hourly.sql").exists()
+
+
+def test_every_bronze_table_the_pipeline_writes_is_a_declared_source():
+    sources = yaml.safe_load((DBT / "models" / "staging" / "_sources.yml").read_text())
+    declared = {t["name"] for t in sources["sources"][0]["tables"]}
+    assert declared == {"station", "station_status", "trip", "cycle_count_hourly", "weather_hourly"}
+
+
+def test_the_vars_the_models_use_are_defined():
+    used = set()
+    for path in MODEL_FILES:
+        used |= set(re.findall(r"var\('([^']+)'\)", path.read_text()))
+    assert used <= set(VARS), used - set(VARS)
 
 
 @pytest.mark.skipif(shutil.which("dbt") is None, reason="dbt not installed")

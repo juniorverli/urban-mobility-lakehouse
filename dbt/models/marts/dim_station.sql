@@ -7,6 +7,7 @@ select
     lon,
     capacity,
     address,
+    in_live_feed,
     first_seen_utc,
     last_seen_utc
 from {{ ref('int_station_bounds') }}
